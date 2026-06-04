@@ -9,11 +9,13 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    desc_pkg   = 'husky_description'
-    bringup_pkg = 'husky_bringup'
+    desc_pkg       = 'husky_description'
+    bringup_pkg    = 'husky_bringup'
+    sensor_sim_pkg = 'husky_sensor_sim'
 
-    desc_share    = get_package_share_directory(desc_pkg)
-    bringup_share = get_package_share_directory(bringup_pkg)
+    desc_share       = get_package_share_directory(desc_pkg)
+    bringup_share    = get_package_share_directory(bringup_pkg)
+    sensor_sim_share = get_package_share_directory(sensor_sim_pkg)
 
     # Make Gazebo find husky meshes
     gazebo_model_path = os.path.join(get_package_prefix(desc_pkg), 'share')
@@ -22,7 +24,8 @@ def generate_launch_description():
     else:
         os.environ['GAZEBO_MODEL_PATH'] = gazebo_model_path
 
-    ekf_config = os.path.join(bringup_share, 'config', 'ekf.yaml')
+    ekf_config          = os.path.join(bringup_share,    'config', 'ekf.yaml')
+    encoder_fault_config = os.path.join(sensor_sim_share, 'config', 'encoder_faults.yaml')
 
     # Robot state publisher (URDF → /robot_description + TF)
     rsp = IncludeLaunchDescription(
@@ -60,9 +63,21 @@ def generate_launch_description():
         remappings=[('/odometry/filtered', '/odometry/local')]
     )
 
+    # Noisy wheel odometry — reads /joint_states, applies per-encoder fault models,
+    # publishes /wheel/odom_noisy.  All faults OFF by default; inject at runtime:
+    #   ros2 param set /noisy_wheel_odom rear_left.failure_mode dropout
+    noisy_odom = Node(
+        package='husky_sensor_sim',
+        executable='noisy_wheel_odom',
+        name='noisy_wheel_odom',
+        output='screen',
+        parameters=[encoder_fault_config, {'use_sim_time': True}],
+    )
+
     return LaunchDescription([
         rsp,
         gazebo,
         spawn_entity,
         ekf_local,
+        noisy_odom,
     ])

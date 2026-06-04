@@ -1,0 +1,63 @@
+# Encoder fault injection parameters for NoisyWheelOdomNode.
+# All faults are OFF by default — this produces clean 4-wheel odometry
+# that should closely match /wheel/odom from the Gazebo diff-drive plugin.
+#
+# Parameters can be overridden at runtime without restarting the node:
+#   ros2 param set /noisy_wheel_odom <encoder>.<param> <value>
+#
+# Encoders:  front_left | front_right | rear_left | rear_right
+#
+# failure_mode values:
+#   none     — no discrete failure; continuous distortions (noise/bias/scale/spikes) apply
+#   dropout  — encoder returns 0 (wire break, total failure)
+#   stuck    — encoder freezes at the value it had when the mode was activated
+#
+# Quick kill examples:
+#   ros2 param set /noisy_wheel_odom rear_left.failure_mode dropout
+#   ros2 param set /noisy_wheel_odom front_right.noise_sigma 0.5
+#   ros2 param set /noisy_wheel_odom front_left.scale 1.05
+#   ros2 param set /noisy_wheel_odom rear_right.spike_enabled true
+
+noisy_wheel_odom:
+  ros__parameters:
+    use_sim_time: true
+
+    front_left:
+      enabled: true           # false = immediate dropout (quick kill switch)
+      noise_sigma: 0.0        # Gaussian noise std-dev (rad/s)
+      bias: 0.0               # Constant additive offset (rad/s)
+      scale: 1.0              # Multiplicative gain (1.0 = perfect)
+      spike_enabled: false    # Enable random transient spikes
+      spike_magnitude: 5.0   # Spike amplitude (rad/s)
+      spike_probability: 0.05 # Probability of spike per update [0, 1]
+      failure_mode: "none"    # none | dropout | stuck
+
+    front_right:
+      enabled: true
+      noise_sigma: 0.0
+      bias: 0.0
+      scale: 1.0
+      spike_enabled: false
+      spike_magnitude: 5.0
+      spike_probability: 0.05
+      failure_mode: "none"
+
+    rear_left:
+      enabled: true
+      noise_sigma: 0.0
+      bias: 0.0
+      scale: 1.0
+      spike_enabled: false
+      spike_magnitude: 5.0
+      spike_probability: 0.05
+      failure_mode: "none"
+
+    rear_right:
+      enabled: true
+      noise_sigma: 0.0
+      bias: 0.0
+      scale: 1.0
+      spike_enabled: false
+      spike_magnitude: 5.0
+      spike_probability: 0.05
+      failure_mode: "none"

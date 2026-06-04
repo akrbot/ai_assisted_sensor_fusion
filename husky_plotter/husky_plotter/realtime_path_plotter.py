@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Real-time XY position plot for Husky.
 
-Live top-down view of robot position from three sources:
+Live top-down view of robot position from four sources:
   - Gazebo ground truth  (/gazebo/model_states)   blue
   - Wheel odometry       (/wheel/odom)             orange  (dotted)
   - Local EKF            (/odometry/local)         green   (dashed)
+  - Noisy wheel odom     (/wheel/odom_noisy)       red     (dotted)
 
 Params:
-  ~robot_name        (default: husky)
-  ~gt_topic          (default: /gazebo/model_states)
-  ~wheel_odom_topic  (default: /wheel/odom)
-  ~local_topic       (default: /odometry/local)
-  ~size              (default: 20.0)   plot side length in metres
-  ~rate              (default: 30.0)   refresh rate in Hz
+  ~robot_name             (default: husky)
+  ~gt_topic               (default: /gazebo/model_states)
+  ~wheel_odom_topic       (default: /wheel/odom)
+  ~local_topic            (default: /odometry/local)
+  ~noisy_odom_topic       (default: /wheel/odom_noisy)
+  ~size                   (default: 20.0)   plot side length in metres
+  ~rate                   (default: 30.0)   refresh rate in Hz
 """
 
 import threading
@@ -60,6 +62,7 @@ class RealtimePathPlotter(Node):
         self.declare_parameter('gt_topic',         '/gazebo/model_states')
         self.declare_parameter('wheel_odom_topic', '/wheel/odom')
         self.declare_parameter('local_topic',      '/odometry/local')
+        self.declare_parameter('noisy_odom_topic', '/wheel/odom_noisy')
         self.declare_parameter('size', 20.0)
         self.declare_parameter('rate', 30.0)
 
@@ -67,18 +70,22 @@ class RealtimePathPlotter(Node):
         gt_topic            = self.get_parameter('gt_topic').value
         wheel_odom_topic    = self.get_parameter('wheel_odom_topic').value
         local_topic         = self.get_parameter('local_topic').value
+        noisy_odom_topic    = self.get_parameter('noisy_odom_topic').value
 
         self.gt         = LatestPose()
         self.wheel_odom = LatestPose()
         self.local      = LatestPose()
+        self.noisy_odom = LatestPose()
 
-        self.create_subscription(ModelStates, gt_topic,         self._gt_callback,              10)
-        self.create_subscription(Odometry,    wheel_odom_topic, self.wheel_odom.odom_callback,  10)
-        self.create_subscription(Odometry,    local_topic,      self.local.odom_callback,        10)
+        self.create_subscription(ModelStates, gt_topic,          self._gt_callback,               10)
+        self.create_subscription(Odometry,    wheel_odom_topic,  self.wheel_odom.odom_callback,   10)
+        self.create_subscription(Odometry,    local_topic,       self.local.odom_callback,         10)
+        self.create_subscription(Odometry,    noisy_odom_topic,  self.noisy_odom.odom_callback,   10)
 
         self.get_logger().info(
             f"realtime_path_plotter: GT='{gt_topic}' (model '{self.robot_name}'), "
-            f"wheel_odom='{wheel_odom_topic}', local='{local_topic}'"
+            f"wheel_odom='{wheel_odom_topic}', local='{local_topic}', "
+            f"noisy_odom='{noisy_odom_topic}'"
         )
 
     def _gt_callback(self, msg):
@@ -97,9 +104,10 @@ class RealtimePathPlotter(Node):
 
 
 class PathPlotWindow(QtWidgets.QMainWindow):
-    GT_COLOR         = (70,  140, 235)   # blue
+    GT_COLOR         = ( 70, 140, 235)   # blue
     WHEEL_ODOM_COLOR = (235, 130,  40)   # orange
     LOCAL_COLOR      = ( 50, 200,  90)   # green
+    NOISY_ODOM_COLOR = (220,  60,  60)   # red
 
     def __init__(self, node):
         super().__init__()
@@ -115,7 +123,7 @@ class PathPlotWindow(QtWidgets.QMainWindow):
 
     def _build_ui(self):
         pg.setConfigOptions(antialias=True)
-        self.setWindowTitle("Husky localization — XY position")
+        self.setWindowTitle("Husky localization — XY position (red = noisy odom)")
         self.resize(900, 900)
 
         widget = pg.GraphicsLayoutWidget()
@@ -140,11 +148,15 @@ class PathPlotWindow(QtWidgets.QMainWindow):
         self.path_wheel_odom = p.plot(
             pen=pg.mkPen(self.WHEEL_ODOM_COLOR, width=1,
                          style=QtCore.Qt.DotLine),
-            name="wheel odom")
+            name="wheel odom (clean)")
         self.path_local = p.plot(
             pen=pg.mkPen(self.LOCAL_COLOR, width=2,
                          style=QtCore.Qt.DashLine),
             name="EKF local")
+        self.path_noisy_odom = p.plot(
+            pen=pg.mkPen(self.NOISY_ODOM_COLOR, width=1,
+                         style=QtCore.Qt.DotLine),
+            name="wheel odom (noisy)")
 
         # Current-position dots
         self.dot_gt = p.plot(
@@ -156,10 +168,14 @@ class PathPlotWindow(QtWidgets.QMainWindow):
         self.dot_local = p.plot(
             pen=None, symbol="o", symbolSize=10,
             symbolBrush=self.LOCAL_COLOR, symbolPen=None)
+        self.dot_noisy_odom = p.plot(
+            pen=None, symbol="o", symbolSize=10,
+            symbolBrush=self.NOISY_ODOM_COLOR, symbolPen=None)
 
         self.gt_x,         self.gt_y         = [], []
         self.wheel_odom_x, self.wheel_odom_y = [], []
         self.local_x,      self.local_y      = [], []
+        self.noisy_odom_x, self.noisy_odom_y = [], []
 
     def _update(self):
         if not rclpy.ok():
@@ -169,6 +185,7 @@ class PathPlotWindow(QtWidgets.QMainWindow):
         gx, gy, g_ok = self.node.gt.get()
         nx, ny, n_ok = self.node.wheel_odom.get()
         lx, ly, l_ok = self.node.local.get()
+        rx, ry, r_ok = self.node.noisy_odom.get()
 
         if g_ok:
             self.gt_x.append(gx)
@@ -187,6 +204,12 @@ class PathPlotWindow(QtWidgets.QMainWindow):
             self.local_y.append(ly)
             self.path_local.setData(self.local_x, self.local_y)
             self.dot_local.setData([lx], [ly])
+
+        if r_ok:
+            self.noisy_odom_x.append(rx)
+            self.noisy_odom_y.append(ry)
+            self.path_noisy_odom.setData(self.noisy_odom_x, self.noisy_odom_y)
+            self.dot_noisy_odom.setData([rx], [ry])
 
 
 def main(args=None):
