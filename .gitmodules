@@ -1,0 +1,4 @@
+[submodule "husky_description"]
+	path = husky_description
+	url = git@github.com:akrbot/husky_description_ros2.git
+	branch = main
