@@ -1,0 +1,156 @@
+# IMU fault injection parameters for ImuFaultInjectorNode.
+# All faults are OFF by default — clean pass-through of /imu/data → /imu/data_noisy.
+#
+# Parameters can be overridden at runtime without restarting the node:
+#   ros2 param set /imu_fault_injector <param> <value>
+#
+# ─── Global failure modes ──────────────────────────────────────────────────────
+#
+#  failure_mode:
+#    none         — continuous distortions only (noise/bias/scale/drift/spikes)
+#    dropout      — sensor stops publishing entirely (cable disconnected, power off)
+#    stuck        — last good reading is repeated indefinitely (UART timeout,
+#                   firmware hang; common in RS-422 / SPI link failures)
+#    intermittent — random message drops; tune with intermittent_drop_prob
+#                   (models flaky USB, over-loaded CPU, or lossy serial link)
+#
+# ─── Per-axis faults (gyro_x/y/z, accel_x/y/z) ───────────────────────────────
+#
+#  noise_sigma   Gaussian noise std-dev. Real MEMS gyros: ~0.003–0.02 rad/s.
+#                Real MEMS accels: ~0.001–0.01 m/s².
+#                Increased by vibration, thermal noise, poor supply decoupling.
+#
+#  bias          Constant additive offset. Gyro bias causes heading drift;
+#                accel bias causes gravity-vector error and position drift.
+#                Typical MEMS gyro: ±0.01–0.5 rad/s. Accel: ±0.01–0.5 m/s².
+#
+#  scale         Multiplicative gain error. 1.0 = perfect. 1.05 = 5% over-read.
+#                Real sensors: within ±1–2 % after factory cal, drifts with temp.
+#
+#  drift_rate    Bias accumulation rate (units/second). Simulates temperature-
+#                induced bias ramp (gyro bias instability, accel bias shift).
+#                Typical gyro drift: ~0.0001–0.005 rad/s².
+#
+#  dead          Force the axis output to 0 permanently. Models a failed ADC
+#                channel, broken bond wire, or MEMS element fracture.
+#                Common single-axis failure mode in damaged IMUs.
+#
+# ─── Per-sensor faults (gyro / accel) ─────────────────────────────────────────
+#
+#  spike_enabled       Enable random transient spikes.
+#  spike_magnitude     Spike amplitude (rad/s for gyro, m/s² for accel).
+#                      A single spike offset is drawn once per update and
+#                      applied to all three axes simultaneously (consistent
+#                      with EMI / power-supply glitches that hit all channels).
+#  spike_probability   Per-update probability of a spike firing [0, 1].
+#                      0.02 = roughly 2 spikes per second at 100 Hz IMU rate.
+#
+#  saturation_enabled  Clip outputs at ±saturation_limit.
+#  saturation_limit    ADC full-scale range. Default values match ICM-42688-P:
+#                        gyro:  34.9 rad/s  (±2000 deg/s)
+#                        accel: 156.9 m/s²  (±16 g)
+#                      Saturation occurs on high-impact events or when the wrong
+#                      measurement range is configured for the motion profile.
+#
+# ─── Quick-kill examples ───────────────────────────────────────────────────────
+#
+#   # Full sensor dropout (cable pull)
+#   ros2 param set /imu_fault_injector failure_mode dropout
+#
+#   # Firmware freeze (UART watchdog timeout)
+#   ros2 param set /imu_fault_injector failure_mode stuck
+#
+#   # Gyro Z axis dead (yaw rate lost)
+#   ros2 param set /imu_fault_injector gyro_z.dead true
+#
+#   # Heavy heading drift (1 deg/s = 0.01745 rad/s constant bias)
+#   ros2 param set /imu_fault_injector gyro_z.bias 0.01745
+#
+#   # Temperature-induced gyro drift (0.5 deg/s per second = 0.00873 rad/s²)
+#   ros2 param set /imu_fault_injector gyro_z.drift_rate 0.00873
+#
+#   # Vibration noise on all gyro axes
+#   ros2 param set /imu_fault_injector gyro_x.noise_sigma 0.05
+#   ros2 param set /imu_fault_injector gyro_y.noise_sigma 0.05
+#   ros2 param set /imu_fault_injector gyro_z.noise_sigma 0.05
+#
+#   # 30% packet loss (flaky USB connection)
+#   ros2 param set /imu_fault_injector failure_mode intermittent
+#   ros2 param set /imu_fault_injector intermittent_drop_prob 0.3
+#
+#   # Accelerometer spikes (rough terrain vibration glitches)
+#   ros2 param set /imu_fault_injector accel.spike_enabled true
+#   ros2 param set /imu_fault_injector accel.spike_magnitude 9.8
+#   ros2 param set /imu_fault_injector accel.spike_probability 0.05
+#
+#   # Restore clean operation
+#   ros2 param set /imu_fault_injector failure_mode none
+
+imu_fault_injector:
+  ros__parameters:
+    use_sim_time: true
+
+    # ── Global ──────────────────────────────────────────────────────────────
+    enabled: true                   # false = immediate silent dropout (kill switch)
+    failure_mode: "none"            # none | dropout | stuck | intermittent
+    intermittent_drop_prob: 0.0     # [0, 1] — used only when failure_mode = intermittent
+
+    # ── Gyroscope — per-axis ─────────────────────────────────────────────────
+    gyro_x:
+      noise_sigma: 0.0              # rad/s Gaussian noise std-dev
+      bias: 0.0                     # rad/s constant offset
+      scale: 1.0                    # multiplicative gain (1.0 = perfect)
+      drift_rate: 0.0               # rad/s per second (temperature / bias drift)
+      dead: false                   # true = axis forced to 0 permanently
+
+    gyro_y:
+      noise_sigma: 0.0
+      bias: 0.0
+      scale: 1.0
+      drift_rate: 0.0
+      dead: false
+
+    gyro_z:
+      noise_sigma: 0.0
+      bias: 0.0
+      scale: 1.0
+      drift_rate: 0.0
+      dead: false
+
+    # ── Gyroscope — sensor-level ──────────────────────────────────────────────
+    gyro:
+      spike_enabled: false
+      spike_magnitude: 2.0          # rad/s per spike (applied to all 3 axes)
+      spike_probability: 0.02       # probability per IMU update [0, 1]
+      saturation_enabled: false
+      saturation_limit: 34.9        # rad/s — ICM-42688 ±2000 deg/s full scale
+
+    # ── Accelerometer — per-axis ──────────────────────────────────────────────
+    accel_x:
+      noise_sigma: 0.0              # m/s² Gaussian noise std-dev
+      bias: 0.0                     # m/s² constant offset
+      scale: 1.0
+      drift_rate: 0.0               # m/s² per second
+      dead: false
+
+    accel_y:
+      noise_sigma: 0.0
+      bias: 0.0
+      scale: 1.0
+      drift_rate: 0.0
+      dead: false
+
+    accel_z:
+      noise_sigma: 0.0
+      bias: 0.0
+      scale: 1.0
+      drift_rate: 0.0
+      dead: false
+
+    # ── Accelerometer — sensor-level ──────────────────────────────────────────
+    accel:
+      spike_enabled: false
+      spike_magnitude: 5.0          # m/s² per spike (applied to all 3 axes)
+      spike_probability: 0.02
+      saturation_enabled: false
+      saturation_limit: 156.9       # m/s² — ICM-42688 ±16 g full scale

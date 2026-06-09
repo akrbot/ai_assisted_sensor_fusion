@@ -11,9 +11,12 @@ setup(
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/config',
-            ['config/encoder_faults.yaml']),
+            ['config/encoder_faults.yaml',
+             'config/imu_faults.yaml']),
         ('share/' + package_name + '/launch',
-            ['launch/noisy_odom.launch.py']),
+            ['launch/noisy_odom.launch.py',
+             'launch/imu_fault_injector.launch.py',
+             'launch/imu_dead_reckoning.launch.py']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -24,6 +27,8 @@ setup(
     entry_points={
         'console_scripts': [
             'noisy_wheel_odom = husky_sensor_sim.noisy_wheel_odom:main',
+            'imu_fault_injector = husky_sensor_sim.imu_fault_injector:main',
+            'imu_dead_reckoning = husky_sensor_sim.imu_dead_reckoning:main',
         ],
     },
 )
