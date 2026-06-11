@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Real-time XY position plot for Husky.
 
-Live top-down view of robot position from four sources:
-  - Gazebo ground truth  (/gazebo/model_states)   blue
-  - Wheel odometry       (/wheel/odom)             orange  (dotted)
-  - Local EKF            (/odometry/local)         green   (dashed)
-  - Noisy wheel odom     (/wheel/odom_noisy)       red     (dotted)
+Live top-down view of robot position from five sources:
+  - Gazebo ground truth  (/gazebo/model_states)   blue   (solid)
+  - Wheel odometry clean (/wheel/odom)             orange (dotted)
+  - Wheel odometry noisy (/wheel/odom_noisy)       red    (dotted)
+  - EKF clean            (/odometry/ekf_clean)     green  (dashed)
+  - EKF noisy            (/odometry/ekf_noisy)     magenta (dashed)
 
 Params:
-  ~robot_name             (default: husky)
-  ~gt_topic               (default: /gazebo/model_states)
-  ~wheel_odom_topic       (default: /wheel/odom)
-  ~local_topic            (default: /odometry/local)
-  ~noisy_odom_topic       (default: /wheel/odom_noisy)
-  ~size                   (default: 20.0)   plot side length in metres
-  ~rate                   (default: 30.0)   refresh rate in Hz
+  ~robot_name              (default: husky)
+  ~gt_topic                (default: /gazebo/model_states)
+  ~wheel_odom_topic        (default: /wheel/odom)
+  ~noisy_odom_topic        (default: /wheel/odom_noisy)
+  ~ekf_clean_topic         (default: /odometry/ekf_clean)
+  ~ekf_noisy_topic         (default: /odometry/ekf_noisy)
+  ~size                    (default: 20.0)  plot side length in metres
+  ~rate                    (default: 30.0)  refresh rate in Hz
 """
 
 import threading
@@ -58,34 +60,38 @@ class RealtimePathPlotter(Node):
     def __init__(self):
         super().__init__('realtime_path_plotter')
 
-        self.declare_parameter('robot_name',       'husky')
-        self.declare_parameter('gt_topic',         '/gazebo/model_states')
-        self.declare_parameter('wheel_odom_topic', '/wheel/odom')
-        self.declare_parameter('local_topic',      '/odometry/local')
-        self.declare_parameter('noisy_odom_topic', '/wheel/odom_noisy')
+        self.declare_parameter('robot_name',         'husky')
+        self.declare_parameter('gt_topic',           '/gazebo/model_states')
+        self.declare_parameter('wheel_odom_topic',   '/wheel/odom')
+        self.declare_parameter('noisy_odom_topic',   '/wheel/odom_noisy')
+        self.declare_parameter('ekf_clean_topic',    '/odometry/ekf_clean')
+        self.declare_parameter('ekf_noisy_topic',    '/odometry/ekf_noisy')
         self.declare_parameter('size', 20.0)
         self.declare_parameter('rate', 30.0)
 
-        self.robot_name     = self.get_parameter('robot_name').value
-        gt_topic            = self.get_parameter('gt_topic').value
-        wheel_odom_topic    = self.get_parameter('wheel_odom_topic').value
-        local_topic         = self.get_parameter('local_topic').value
-        noisy_odom_topic    = self.get_parameter('noisy_odom_topic').value
+        self.robot_name      = self.get_parameter('robot_name').value
+        gt_topic             = self.get_parameter('gt_topic').value
+        wheel_odom_topic     = self.get_parameter('wheel_odom_topic').value
+        noisy_odom_topic     = self.get_parameter('noisy_odom_topic').value
+        ekf_clean_topic      = self.get_parameter('ekf_clean_topic').value
+        ekf_noisy_topic      = self.get_parameter('ekf_noisy_topic').value
 
-        self.gt         = LatestPose()
-        self.wheel_odom = LatestPose()
-        self.local      = LatestPose()
-        self.noisy_odom = LatestPose()
+        self.gt          = LatestPose()
+        self.wheel_odom  = LatestPose()
+        self.noisy_odom  = LatestPose()
+        self.ekf_clean   = LatestPose()
+        self.ekf_noisy   = LatestPose()
 
-        self.create_subscription(ModelStates, gt_topic,          self._gt_callback,               10)
-        self.create_subscription(Odometry,    wheel_odom_topic,  self.wheel_odom.odom_callback,   10)
-        self.create_subscription(Odometry,    local_topic,       self.local.odom_callback,         10)
-        self.create_subscription(Odometry,    noisy_odom_topic,  self.noisy_odom.odom_callback,   10)
+        self.create_subscription(ModelStates, gt_topic,          self._gt_callback,              10)
+        self.create_subscription(Odometry,    wheel_odom_topic,  self.wheel_odom.odom_callback,  10)
+        self.create_subscription(Odometry,    noisy_odom_topic,  self.noisy_odom.odom_callback,  10)
+        self.create_subscription(Odometry,    ekf_clean_topic,   self.ekf_clean.odom_callback,   10)
+        self.create_subscription(Odometry,    ekf_noisy_topic,   self.ekf_noisy.odom_callback,   10)
 
         self.get_logger().info(
             f"realtime_path_plotter: GT='{gt_topic}' (model '{self.robot_name}'), "
-            f"wheel='{wheel_odom_topic}', local='{local_topic}', "
-            f"noisy_wheel='{noisy_odom_topic}'"
+            f"wheel='{wheel_odom_topic}', noisy_wheel='{noisy_odom_topic}', "
+            f"ekf_clean='{ekf_clean_topic}', ekf_noisy='{ekf_noisy_topic}'"
         )
 
     def _gt_callback(self, msg):
@@ -105,9 +111,10 @@ class RealtimePathPlotter(Node):
 
 class PathPlotWindow(QtWidgets.QMainWindow):
     GT_COLOR         = ( 70, 140, 235)   # blue
-    WHEEL_ODOM_COLOR = (235, 130,  40)   # orange
-    LOCAL_COLOR      = ( 50, 200,  90)   # green
-    NOISY_ODOM_COLOR = (220,  60,  60)   # red
+    WHEEL_CLEAN_COLOR= (235, 130,  40)   # orange
+    WHEEL_NOISY_COLOR= (220,  60,  60)   # red
+    EKF_CLEAN_COLOR  = ( 50, 200,  90)   # green
+    EKF_NOISY_COLOR  = (210,  50, 200)   # magenta
 
     def __init__(self, node):
         super().__init__()
@@ -123,7 +130,7 @@ class PathPlotWindow(QtWidgets.QMainWindow):
 
     def _build_ui(self):
         pg.setConfigOptions(antialias=True)
-        self.setWindowTitle("Husky localization — XY position (red = noisy odom)")
+        self.setWindowTitle("Husky localisation — clean (green) vs noisy (magenta) EKF")
         self.resize(900, 900)
 
         widget = pg.GraphicsLayoutWidget()
@@ -141,69 +148,86 @@ class PathPlotWindow(QtWidgets.QMainWindow):
         p.addLine(x=0, pen=pg.mkPen((120, 120, 120), width=1))
         p.addLine(y=0, pen=pg.mkPen((120, 120, 120), width=1))
 
+        # ── path lines ───────────────────────────────────────────────────────
         self.path_gt = p.plot(
             pen=pg.mkPen(self.GT_COLOR, width=2),
             name="ground truth")
-        self.path_wheel_odom = p.plot(
-            pen=pg.mkPen(self.WHEEL_ODOM_COLOR, width=1,
+        self.path_wheel_clean = p.plot(
+            pen=pg.mkPen(self.WHEEL_CLEAN_COLOR, width=1,
                          style=QtCore.Qt.DotLine),
             name="wheel odom (clean)")
-        self.path_local = p.plot(
-            pen=pg.mkPen(self.LOCAL_COLOR, width=2,
-                         style=QtCore.Qt.DashLine),
-            name="EKF local")
-        self.path_noisy_odom = p.plot(
-            pen=pg.mkPen(self.NOISY_ODOM_COLOR, width=1,
+        self.path_wheel_noisy = p.plot(
+            pen=pg.mkPen(self.WHEEL_NOISY_COLOR, width=1,
                          style=QtCore.Qt.DotLine),
             name="wheel odom (noisy)")
+        self.path_ekf_clean = p.plot(
+            pen=pg.mkPen(self.EKF_CLEAN_COLOR, width=2,
+                         style=QtCore.Qt.DashLine),
+            name="EKF clean")
+        self.path_ekf_noisy = p.plot(
+            pen=pg.mkPen(self.EKF_NOISY_COLOR, width=2,
+                         style=QtCore.Qt.DashLine),
+            name="EKF noisy")
 
+        # ── current-position dots ─────────────────────────────────────────────
         self.dot_gt = p.plot(
             pen=None, symbol="o", symbolSize=12,
             symbolBrush=self.GT_COLOR, symbolPen=None)
-        self.dot_wheel_odom = p.plot(
-            pen=None, symbol="o", symbolSize=10,
-            symbolBrush=self.WHEEL_ODOM_COLOR, symbolPen=None)
-        self.dot_local = p.plot(
-            pen=None, symbol="o", symbolSize=10,
-            symbolBrush=self.LOCAL_COLOR, symbolPen=None)
-        self.dot_noisy_odom = p.plot(
-            pen=None, symbol="o", symbolSize=10,
-            symbolBrush=self.NOISY_ODOM_COLOR, symbolPen=None)
+        self.dot_wheel_clean = p.plot(
+            pen=None, symbol="o", symbolSize=8,
+            symbolBrush=self.WHEEL_CLEAN_COLOR, symbolPen=None)
+        self.dot_wheel_noisy = p.plot(
+            pen=None, symbol="o", symbolSize=8,
+            symbolBrush=self.WHEEL_NOISY_COLOR, symbolPen=None)
+        self.dot_ekf_clean = p.plot(
+            pen=None, symbol="s", symbolSize=10,
+            symbolBrush=self.EKF_CLEAN_COLOR, symbolPen=None)
+        self.dot_ekf_noisy = p.plot(
+            pen=None, symbol="s", symbolSize=10,
+            symbolBrush=self.EKF_NOISY_COLOR, symbolPen=None)
 
-        self.gt_x,         self.gt_y         = [], []
-        self.wheel_odom_x, self.wheel_odom_y = [], []
-        self.local_x,      self.local_y      = [], []
-        self.noisy_odom_x, self.noisy_odom_y = [], []
+        # ── history buffers ───────────────────────────────────────────────────
+        self.gt_x,           self.gt_y           = [], []
+        self.wheel_clean_x,  self.wheel_clean_y  = [], []
+        self.wheel_noisy_x,  self.wheel_noisy_y  = [], []
+        self.ekf_clean_x,    self.ekf_clean_y    = [], []
+        self.ekf_noisy_x,    self.ekf_noisy_y    = [], []
 
     def _update(self):
         if not rclpy.ok():
             QtWidgets.QApplication.quit()
             return
 
-        gx, gy, g_ok = self.node.gt.get()
-        nx, ny, n_ok = self.node.wheel_odom.get()
-        lx, ly, l_ok = self.node.local.get()
-        rx, ry, r_ok = self.node.noisy_odom.get()
+        gx,  gy,  g_ok  = self.node.gt.get()
+        wcx, wcy, wc_ok = self.node.wheel_odom.get()
+        wnx, wny, wn_ok = self.node.noisy_odom.get()
+        ecx, ecy, ec_ok = self.node.ekf_clean.get()
+        enx, eny, en_ok = self.node.ekf_noisy.get()
 
         if g_ok:
             self.gt_x.append(gx); self.gt_y.append(gy)
             self.path_gt.setData(self.gt_x, self.gt_y)
             self.dot_gt.setData([gx], [gy])
 
-        if n_ok:
-            self.wheel_odom_x.append(nx); self.wheel_odom_y.append(ny)
-            self.path_wheel_odom.setData(self.wheel_odom_x, self.wheel_odom_y)
-            self.dot_wheel_odom.setData([nx], [ny])
+        if wc_ok:
+            self.wheel_clean_x.append(wcx); self.wheel_clean_y.append(wcy)
+            self.path_wheel_clean.setData(self.wheel_clean_x, self.wheel_clean_y)
+            self.dot_wheel_clean.setData([wcx], [wcy])
 
-        if l_ok:
-            self.local_x.append(lx); self.local_y.append(ly)
-            self.path_local.setData(self.local_x, self.local_y)
-            self.dot_local.setData([lx], [ly])
+        if wn_ok:
+            self.wheel_noisy_x.append(wnx); self.wheel_noisy_y.append(wny)
+            self.path_wheel_noisy.setData(self.wheel_noisy_x, self.wheel_noisy_y)
+            self.dot_wheel_noisy.setData([wnx], [wny])
 
-        if r_ok:
-            self.noisy_odom_x.append(rx); self.noisy_odom_y.append(ry)
-            self.path_noisy_odom.setData(self.noisy_odom_x, self.noisy_odom_y)
-            self.dot_noisy_odom.setData([rx], [ry])
+        if ec_ok:
+            self.ekf_clean_x.append(ecx); self.ekf_clean_y.append(ecy)
+            self.path_ekf_clean.setData(self.ekf_clean_x, self.ekf_clean_y)
+            self.dot_ekf_clean.setData([ecx], [ecy])
+
+        if en_ok:
+            self.ekf_noisy_x.append(enx); self.ekf_noisy_y.append(eny)
+            self.path_ekf_noisy.setData(self.ekf_noisy_x, self.ekf_noisy_y)
+            self.dot_ekf_noisy.setData([enx], [eny])
 
 
 def main(args=None):

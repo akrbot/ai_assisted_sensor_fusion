@@ -24,8 +24,10 @@ def generate_launch_description():
     else:
         os.environ['GAZEBO_MODEL_PATH'] = gazebo_model_path
 
-    ekf_config          = os.path.join(bringup_share,    'config', 'ekf.yaml')
+    ekf_clean_config  = os.path.join(bringup_share,    'config', 'ekf.yaml')
+    ekf_noisy_config  = os.path.join(bringup_share,    'config', 'ekf_noisy.yaml')
     encoder_fault_config = os.path.join(sensor_sim_share, 'config', 'encoder_faults.yaml')
+    imu_fault_config     = os.path.join(sensor_sim_share, 'config', 'imu_faults.yaml')
 
     # Robot state publisher (URDF → /robot_description + TF)
     rsp = IncludeLaunchDescription(
@@ -52,15 +54,26 @@ def generate_launch_description():
         output='screen'
     )
 
-    # Local EKF: /wheel/odom + /imu/data → /odometry/local
-    # Also publishes the odom → base_footprint TF
-    ekf_local = Node(
+    # Clean EKF: /wheel/odom + /imu/data → /odometry/ekf_clean
+    # Owns the odom → base_footprint TF (publish_tf: true in config)
+    ekf_clean = Node(
         package='robot_localization',
         executable='ekf_node',
-        name='ekf_filter_node_local',
+        name='ekf_clean',
         output='screen',
-        parameters=[ekf_config, {'use_sim_time': True}],
-        remappings=[('/odometry/filtered', '/odometry/local')]
+        parameters=[ekf_clean_config, {'use_sim_time': True}],
+        remappings=[('/odometry/filtered', '/odometry/ekf_clean')]
+    )
+
+    # Noisy EKF: /wheel/odom_noisy + /imu/data_noisy → /odometry/ekf_noisy
+    # Does NOT publish TF — clean EKF already owns it
+    ekf_noisy = Node(
+        package='robot_localization',
+        executable='ekf_node',
+        name='ekf_noisy',
+        output='screen',
+        parameters=[ekf_noisy_config, {'use_sim_time': True}],
+        remappings=[('/odometry/filtered', '/odometry/ekf_noisy')]
     )
 
     # Noisy wheel odometry — reads /joint_states, applies per-encoder fault models,
@@ -74,10 +87,23 @@ def generate_launch_description():
         parameters=[encoder_fault_config, {'use_sim_time': True}],
     )
 
+    # IMU fault injector — passes /imu/data through with configurable faults,
+    # publishes /imu/data_noisy.  All faults OFF by default; inject at runtime:
+    #   ros2 param set /imu_fault_injector failure_mode dropout
+    imu_fault_injector = Node(
+        package='husky_sensor_sim',
+        executable='imu_fault_injector',
+        name='imu_fault_injector',
+        output='screen',
+        parameters=[imu_fault_config, {'use_sim_time': True}],
+    )
+
     return LaunchDescription([
         rsp,
         gazebo,
         spawn_entity,
-        ekf_local,
+        ekf_clean,
+        ekf_noisy,
         noisy_odom,
+        imu_fault_injector,
     ])

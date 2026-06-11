@@ -1,10 +1,10 @@
-# robot_localization EKF — local filter for Husky
+# robot_localization EKF — clean-sensor filter for Husky
 #
 # Sensor pipeline:
 #   /wheel/odom  ─┐
-#   /imu/data    ─┴──► ekf_filter_node_local ──► /odometry/local  (odom→base_footprint TF)
+#   /imu/data    ─┴──► ekf_clean ──► /odometry/ekf_clean  (owns odom→base_footprint TF)
 
-ekf_filter_node_local:
+ekf_clean:
   ros__parameters:
     use_sim_time: true
     frequency: 50.0
