@@ -2,6 +2,17 @@
 <sdf version="1.6">
   <world name="default">
 
+    <!-- Geographic datum for the GPS sensor (gazebo_ros_gps_sensor).
+         The robot spawns at the local origin, which maps to this lat/lon. -->
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>47.397971</latitude_deg>
+      <longitude_deg>8.546164</longitude_deg>
+      <elevation>0.0</elevation>
+      <heading_deg>0.0</heading_deg>
+    </spherical_coordinates>
+
     <include>
       <uri>model://ground_plane</uri>
     </include>

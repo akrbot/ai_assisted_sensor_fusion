@@ -3,8 +3,10 @@ import os
 from ament_index_python.packages import get_package_share_directory, get_package_prefix
 
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
@@ -12,6 +14,11 @@ def generate_launch_description():
     desc_pkg       = 'husky_description'
     bringup_pkg    = 'husky_bringup'
     sensor_sim_pkg = 'husky_sensor_sim'
+
+    # Toggle the robot_localization EKF stack. Set false to run the sim with an
+    # alternative localization stack (e.g. the custom kalmanfilters package),
+    # which then owns the TF tree instead.
+    use_rl = LaunchConfiguration('use_robot_localization')
 
     desc_share       = get_package_share_directory(desc_pkg)
     bringup_share    = get_package_share_directory(bringup_pkg)
@@ -24,10 +31,13 @@ def generate_launch_description():
     else:
         os.environ['GAZEBO_MODEL_PATH'] = gazebo_model_path
 
-    ekf_clean_config  = os.path.join(bringup_share,    'config', 'ekf.yaml')
-    ekf_noisy_config  = os.path.join(bringup_share,    'config', 'ekf_noisy.yaml')
+    ekf_clean_config         = os.path.join(bringup_share, 'config', 'ekf.yaml')
+    ekf_noisy_config         = os.path.join(bringup_share, 'config', 'ekf_noisy.yaml')
+    ekf_global_config        = os.path.join(bringup_share, 'config', 'ekf_global.yaml')
+    ekf_global_noisy_config  = os.path.join(bringup_share, 'config', 'ekf_global_noisy.yaml')
     encoder_fault_config = os.path.join(sensor_sim_share, 'config', 'encoder_faults.yaml')
     imu_fault_config     = os.path.join(sensor_sim_share, 'config', 'imu_faults.yaml')
+    gps_fault_config     = os.path.join(sensor_sim_share, 'config', 'gps_faults.yaml')
 
     # Robot state publisher (URDF → /robot_description + TF)
     rsp = IncludeLaunchDescription(
@@ -62,7 +72,8 @@ def generate_launch_description():
         name='ekf_clean',
         output='screen',
         parameters=[ekf_clean_config, {'use_sim_time': True}],
-        remappings=[('/odometry/filtered', '/odometry/ekf_clean')]
+        remappings=[('/odometry/filtered', '/odometry/ekf_clean')],
+        condition=IfCondition(use_rl)
     )
 
     # Noisy EKF: /wheel/odom_noisy + /imu/data_noisy → /odometry/ekf_noisy
@@ -73,7 +84,8 @@ def generate_launch_description():
         name='ekf_noisy',
         output='screen',
         parameters=[ekf_noisy_config, {'use_sim_time': True}],
-        remappings=[('/odometry/filtered', '/odometry/ekf_noisy')]
+        remappings=[('/odometry/filtered', '/odometry/ekf_noisy')],
+        condition=IfCondition(use_rl)
     )
 
     # Noisy wheel odometry — reads /joint_states, applies per-encoder fault models,
@@ -98,12 +110,85 @@ def generate_launch_description():
         parameters=[imu_fault_config, {'use_sim_time': True}],
     )
 
+    # GPS fault injector — passes /gps/fix through with configurable faults,
+    # publishes /gps/fix_noisy.  All faults OFF by default; inject at runtime:
+    #   ros2 param set /gps_fault_injector failure_mode dropout
+    gps_fault_injector = Node(
+        package='husky_sensor_sim',
+        executable='gps_fault_injector',
+        name='gps_fault_injector',
+        output='screen',
+        parameters=[gps_fault_config, {'use_sim_time': True}],
+    )
+
+    # GPS → local XY odometry (clean): /gps/fix → /odometry/gps_clean (map frame)
+    gps_odom_clean = Node(
+        package='husky_sensor_sim',
+        executable='gps_odom',
+        name='gps_odom_clean',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            'fix_topic': '/gps/fix',
+            'odom_topic': '/odometry/gps_clean',
+            'frame_id': 'map',
+        }],
+    )
+
+    # GPS → local XY odometry (noisy): /gps/fix_noisy → /odometry/gps_noisy
+    gps_odom_noisy = Node(
+        package='husky_sensor_sim',
+        executable='gps_odom',
+        name='gps_odom_noisy',
+        output='screen',
+        parameters=[{
+            'use_sim_time': True,
+            'fix_topic': '/gps/fix_noisy',
+            'odom_topic': '/odometry/gps_noisy',
+            'frame_id': 'map',
+        }],
+    )
+
+    # Global EKF (clean): /wheel/odom + /imu/data + /odometry/gps_clean
+    #   → /odometry/ekf_global_clean.  Owns the map → odom TF (publish_tf: true).
+    ekf_global = Node(
+        package='robot_localization',
+        executable='ekf_node',
+        name='ekf_global',
+        output='screen',
+        parameters=[ekf_global_config, {'use_sim_time': True}],
+        remappings=[('/odometry/filtered', '/odometry/ekf_global_clean')],
+        condition=IfCondition(use_rl)
+    )
+
+    # Global EKF (noisy): /wheel/odom_noisy + /imu/data_noisy + /odometry/gps_noisy
+    #   → /odometry/ekf_global_noisy.  Does NOT publish TF.
+    ekf_global_noisy = Node(
+        package='robot_localization',
+        executable='ekf_node',
+        name='ekf_global_noisy',
+        output='screen',
+        parameters=[ekf_global_noisy_config, {'use_sim_time': True}],
+        remappings=[('/odometry/filtered', '/odometry/ekf_global_noisy')],
+        condition=IfCondition(use_rl)
+    )
+
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'use_robot_localization', default_value='true',
+            description='Run the robot_localization EKF stack (clean+noisy, '
+                        'local+global). Set false to free the TF tree for an '
+                        'alternative localization stack.'),
         rsp,
         gazebo,
         spawn_entity,
         ekf_clean,
         ekf_noisy,
+        ekf_global,
+        ekf_global_noisy,
         noisy_odom,
         imu_fault_injector,
+        gps_fault_injector,
+        gps_odom_clean,
+        gps_odom_noisy,
     ])

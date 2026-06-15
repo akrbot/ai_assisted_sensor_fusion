@@ -8,8 +8,9 @@ provided:
 |------|-----------|-----------|--------------|
 | `noisy_wheel_odom` | `/joint_states` | `/wheel/odom_noisy` | `config/encoder_faults.yaml` |
 | `imu_fault_injector` | `/imu/data` | `/imu/data_noisy` | `config/imu_faults.yaml` |
+| `gps_fault_injector` | `/gps/fix` | `/gps/fix_noisy` | `config/gps_faults.yaml` |
 
-Both nodes start with **all faults OFF** — clean odometry / clean IMU
+All injectors start with **all faults OFF** — clean odometry / IMU / GPS
 pass-through — so you can baseline first and then inject faults live.
 
 All parameters are live-adjustable through `ros2 param set`. The
@@ -26,7 +27,12 @@ ros2 launch husky_sensor_sim noisy_odom.launch.py
 
 # IMU fault injector → /imu/data_noisy
 ros2 launch husky_sensor_sim imu_fault_injector.launch.py
+
+# GPS fault injector → /gps/fix_noisy
+ros2 launch husky_sensor_sim gps_fault_injector.launch.py
 ```
+
+(All three are also started automatically by `husky_bringup sim.launch.py`.)
 
 Each launch file loads the matching YAML from `config/` and forces
 `use_sim_time: true` so timestamps follow Gazebo's clock.
@@ -214,7 +220,76 @@ ros2 param set /imu_fault_injector failure_mode none
 
 ---
 
-## 5. Observing the effect
+## 5. GPS faults (`/gps_fault_injector`)
+
+Subscribes `/gps/fix` (`sensor_msgs/NavSatFix` from the Gazebo GPS sensor) and
+republishes `/gps/fix_noisy`. The `gps_odom` nodes then project both fixes to a
+local X-Y `nav_msgs/Odometry` (`/odometry/gps_clean`, `/odometry/gps_noisy`)
+that the global EKFs fuse as an absolute position source.
+
+All per-axis faults are expressed in **metres** (the node converts metric
+offsets to degrees of latitude/longitude internally).
+
+### Global failure modes
+
+| Parameter | Type | Meaning |
+|-----------|------|---------|
+| `enabled` | bool | `false` = immediate silent dropout (kill switch) |
+| `failure_mode` | string | `none` \| `dropout` \| `stuck` \| `intermittent` |
+| `intermittent_drop_prob` | float | Fix-drop probability `[0,1]`, used only in `intermittent` mode |
+
+### Per-axis faults (`latitude`, `longitude`, `altitude` — metres)
+
+| Parameter | Type | Meaning |
+|-----------|------|---------|
+| `noise_sigma` | float | Gaussian noise std-dev (m) |
+| `bias` | float | Constant offset (m) — ionospheric / multipath standing error |
+| `drift_rate` | float | Bias accumulation per second (m/s) — loss of differential correction |
+| `dead` | bool | Freeze the axis at its last value (stuck channel) |
+
+### Horizontal multipath / jump faults (`horizontal`)
+
+| Parameter | Type | Meaning |
+|-----------|------|---------|
+| `spike_enabled` | bool | Enable transient multipath spikes (random horizontal direction) |
+| `spike_magnitude` | float | Spike amplitude (m) |
+| `spike_probability` | float | Per-fix spike probability `[0,1]` |
+| `jump_enabled` | bool | Enable a sudden sustained position jump (RTK loss / datum shift) |
+| `jump_magnitude` | float | Jump amplitude (m) |
+| `jump_probability` | float | Per-fix probability of drawing a new jump (`0` = single persistent jump) |
+
+### Examples
+
+```bash
+# Antenna unplugged (full dropout)
+ros2 param set /gps_fault_injector failure_mode dropout
+
+# 5 m eastward standing bias
+ros2 param set /gps_fault_injector longitude.bias 5.0
+
+# Position drift at 0.2 m/s (loss of differential correction)
+ros2 param set /gps_fault_injector latitude.drift_rate 0.2
+
+# Urban-canyon multipath
+ros2 param set /gps_fault_injector horizontal.spike_enabled true
+ros2 param set /gps_fault_injector horizontal.spike_probability 0.1
+ros2 param set /gps_fault_injector horizontal.spike_magnitude 15.0
+
+# 20 m jump (RTK fix lost)
+ros2 param set /gps_fault_injector horizontal.jump_enabled true
+ros2 param set /gps_fault_injector horizontal.jump_magnitude 20.0
+
+# 30% fix loss (urban canyon)
+ros2 param set /gps_fault_injector failure_mode intermittent
+ros2 param set /gps_fault_injector intermittent_drop_prob 0.3
+
+# Restore clean operation
+ros2 param set /gps_fault_injector failure_mode none
+```
+
+---
+
+## 6. Observing the effect
 
 Compare the clean source topic against the faulted output:
 
@@ -226,6 +301,10 @@ ros2 topic echo /wheel/odom_noisy  # faulted
 # IMU
 ros2 topic echo /imu/data          # clean
 ros2 topic echo /imu/data_noisy    # faulted
+
+# GPS
+ros2 topic echo /gps/fix           # clean
+ros2 topic echo /gps/fix_noisy     # faulted
 ```
 
 Watch the `twist.covariance` (encoder) or `*_covariance` fields (IMU) inflate
@@ -234,7 +313,7 @@ down-weight or reject the measurement.
 
 ---
 
-## 6. Typical experiment workflow
+## 7. Typical experiment workflow
 
 1. Launch the simulation, then both fault injectors.
 2. Record a clean baseline (`ros2 bag record`) for a reference trajectory.

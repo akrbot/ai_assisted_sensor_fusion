@@ -12,10 +12,12 @@ setup(
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/config',
             ['config/encoder_faults.yaml',
-             'config/imu_faults.yaml']),
+             'config/imu_faults.yaml',
+             'config/gps_faults.yaml']),
         ('share/' + package_name + '/launch',
             ['launch/noisy_odom.launch.py',
-             'launch/imu_fault_injector.launch.py']),
+             'launch/imu_fault_injector.launch.py',
+             'launch/gps_fault_injector.launch.py']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -27,6 +29,8 @@ setup(
         'console_scripts': [
             'noisy_wheel_odom = husky_sensor_sim.noisy_wheel_odom:main',
             'imu_fault_injector = husky_sensor_sim.imu_fault_injector:main',
+            'gps_fault_injector = husky_sensor_sim.gps_fault_injector:main',
+            'gps_odom = husky_sensor_sim.gps_odom:main',
         ],
     },
 )

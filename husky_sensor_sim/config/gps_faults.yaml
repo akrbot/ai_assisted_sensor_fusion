@@ -1,0 +1,101 @@
+# GPS fault injection parameters for GpsFaultInjectorNode.
+# All faults are OFF by default — clean pass-through of /gps/fix → /gps/fix_noisy.
+#
+# Parameters can be overridden at runtime without restarting the node:
+#   ros2 param set /gps_fault_injector <param> <value>
+#
+# All per-axis faults are expressed in METRES (intuitive for GPS error budgets);
+# the node converts metric offsets to degrees of latitude/longitude internally.
+#
+# ─── Global failure modes ──────────────────────────────────────────────────────
+#
+#  failure_mode:
+#    none         — continuous distortions only (noise/bias/drift/multipath/jumps)
+#    dropout      — receiver stops publishing entirely (antenna unplugged, no sky)
+#    stuck        — last fix repeated indefinitely (firmware hang)
+#    intermittent — random fix drops; tune with intermittent_drop_prob
+#                   (models urban canyon / partial sky obstruction)
+#
+# ─── Per-axis faults (latitude, longitude, altitude) ─────────────────────────
+#
+#  noise_sigma   Gaussian noise std-dev (m). Consumer GPS: ~1–3 m horizontal.
+#  bias          Constant offset (m). Ionospheric / multipath standing error.
+#  drift_rate    Bias accumulation rate (m/s). Loss of differential correction.
+#  dead          Freeze the axis at its last value (stuck channel).
+#
+# ─── Horizontal multipath / jump faults ──────────────────────────────────────
+#
+#  spike_enabled       Enable transient multipath spikes (signal reflections).
+#  spike_magnitude     Spike amplitude (m), random horizontal direction.
+#  spike_probability   Per-fix probability of a spike [0, 1].
+#
+#  jump_enabled        Enable sudden sustained position jumps (RTK loss / datum shift).
+#  jump_magnitude      Jump amplitude (m), random horizontal direction.
+#  jump_probability    Per-fix probability of a new jump being drawn [0, 1].
+#                      0.0 = a single jump persists once enabled.
+#
+# ─── Quick-kill examples ───────────────────────────────────────────────────────
+#
+#   # Antenna unplugged (full dropout)
+#   ros2 param set /gps_fault_injector failure_mode dropout
+#
+#   # 5 m eastward standing bias
+#   ros2 param set /gps_fault_injector longitude.bias 5.0
+#
+#   # Position drift at 0.2 m/s (loss of differential correction)
+#   ros2 param set /gps_fault_injector latitude.drift_rate 0.2
+#
+#   # Urban-canyon multipath
+#   ros2 param set /gps_fault_injector horizontal.spike_enabled true
+#   ros2 param set /gps_fault_injector horizontal.spike_probability 0.1
+#   ros2 param set /gps_fault_injector horizontal.spike_magnitude 15.0
+#
+#   # 20 m jump (RTK fix lost)
+#   ros2 param set /gps_fault_injector horizontal.jump_enabled true
+#   ros2 param set /gps_fault_injector horizontal.jump_magnitude 20.0
+#
+#   # 30% fix loss (urban canyon)
+#   ros2 param set /gps_fault_injector failure_mode intermittent
+#   ros2 param set /gps_fault_injector intermittent_drop_prob 0.3
+#
+#   # Restore clean operation
+#   ros2 param set /gps_fault_injector failure_mode none
+
+gps_fault_injector:
+  ros__parameters:
+    use_sim_time: true
+
+    # ── Global ──────────────────────────────────────────────────────────────
+    enabled: true                   # false = immediate silent dropout (kill switch)
+    failure_mode: "none"            # none | dropout | stuck | intermittent
+    intermittent_drop_prob: 0.0     # [0, 1] — used only when failure_mode = intermittent
+
+    # ── Latitude (north) — per-axis, metres ──────────────────────────────────
+    latitude:
+      noise_sigma: 0.0
+      bias: 0.0
+      drift_rate: 0.0
+      dead: false
+
+    # ── Longitude (east) — per-axis, metres ──────────────────────────────────
+    longitude:
+      noise_sigma: 0.0
+      bias: 0.0
+      drift_rate: 0.0
+      dead: false
+
+    # ── Altitude (up) — per-axis, metres ─────────────────────────────────────
+    altitude:
+      noise_sigma: 0.0
+      bias: 0.0
+      drift_rate: 0.0
+      dead: false
+
+    # ── Horizontal multipath / jump faults ───────────────────────────────────
+    horizontal:
+      spike_enabled: false
+      spike_magnitude: 10.0         # m per multipath spike
+      spike_probability: 0.02       # probability per fix [0, 1]
+      jump_enabled: false
+      jump_magnitude: 20.0          # m sustained jump
+      jump_probability: 0.0         # 0 = single persistent jump once enabled
