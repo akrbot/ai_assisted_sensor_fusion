@@ -121,6 +121,12 @@ def generate_launch_description():
         parameters=[gps_fault_config, {'use_sim_time': True}],
     )
 
+    # ENU→map yaw applied by gps_odom. The Gazebo GPS sensor reports lat/lon
+    # rotated 180° from the ENU world frame (see GPS_ODOM_FRAME.md), so a fixed
+    # π offset is required to map east/north onto the map frame. This overrides
+    # gps_odom's automatic IMU/odom alignment, which cannot detect the flip.
+    GPS_ENU_TO_MAP_YAW = 3.141592653589793
+
     # GPS → local XY odometry (clean): /gps/fix → /odometry/gps_clean (map frame)
     gps_odom_clean = Node(
         package='husky_sensor_sim',
@@ -132,6 +138,7 @@ def generate_launch_description():
             'fix_topic': '/gps/fix',
             'odom_topic': '/odometry/gps_clean',
             'frame_id': 'map',
+            'yaw_offset': GPS_ENU_TO_MAP_YAW,
         }],
     )
 
@@ -146,6 +153,7 @@ def generate_launch_description():
             'fix_topic': '/gps/fix_noisy',
             'odom_topic': '/odometry/gps_noisy',
             'frame_id': 'map',
+            'yaw_offset': GPS_ENU_TO_MAP_YAW,
         }],
     )
 

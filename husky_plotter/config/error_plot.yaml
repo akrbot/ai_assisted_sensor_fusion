@@ -1,0 +1,35 @@
+# Configuration for the real-time localization error plotter.
+#
+# Edit this file instead of remembering command-line args, then just run:
+#   ros2 launch husky_plotter error_plot.launch.py
+#
+# The node name below MUST stay as realtime_error_plotter_node (matches the
+# launch file) for these params to be picked up.
+
+realtime_error_plotter_node:
+  ros__parameters:
+    # Model name in /gazebo/model_states (ground truth reference).
+    robot_name: husky
+
+    # Which EKF estimates to compare against ground truth.
+    # Use ['all'] for everything, or list only the keys you want, e.g.
+    #   sources: ['global_clean', 'global_noisy']
+    #
+    # Valid keys:
+    #   local_clean    local_noisy
+    #   global_clean   global_noisy
+    #   local_custom   global_custom
+    # sources: ['all']
+    sources: ['global_clean', 'global_noisy'] 
+
+    # Refresh rate (Hz).
+    rate: 30.0
+
+    # --- Per-source topic overrides (only change if your topics differ) ------
+    # gt_topic:                 /gazebo/model_states
+    # ekf_clean_topic:          /odometry/ekf_clean
+    # ekf_noisy_topic:          /odometry/ekf_noisy
+    # ekf_global_clean_topic:   /odometry/ekf_global_clean
+    # ekf_global_noisy_topic:   /odometry/ekf_global_noisy
+    # ekf_local_custom_topic:   /odometry/ekf_local
+    # ekf_global_custom_topic:  /odometry/ekf_global

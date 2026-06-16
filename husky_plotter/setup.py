@@ -14,6 +14,10 @@ setup(
             'launch/path_plot.launch.py',
             'launch/error_plot.launch.py',
         ]),
+        ('share/' + package_name + '/config', [
+            'config/path_plot.yaml',
+            'config/error_plot.yaml',
+        ]),
     ],
     install_requires=['setuptools'],
     zip_safe=True,

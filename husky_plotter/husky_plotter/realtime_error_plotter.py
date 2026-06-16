@@ -19,6 +19,10 @@ over only the visible samples, so it reflects recent performance.
 
 Params:
   ~robot_name                (default: husky)
+  ~sources                   (default: ['all'])  which EKF estimates to plot.
+                             Valid keys: local_clean, local_noisy,
+                             global_clean, global_noisy, local_custom,
+                             global_custom. Use ['all'] for everything.
   ~gt_topic                  (default: /gazebo/model_states)
   ~ekf_clean_topic           (default: /odometry/ekf_clean)
   ~ekf_noisy_topic           (default: /odometry/ekf_noisy)
@@ -44,7 +48,8 @@ from pyqtgraph.Qt import QtCore, QtWidgets
 WINDOW_SECS = 20.0
 
 # Source key → (display label, colour). Order defines plot/legend order.
-SOURCES = [
+# Each key also maps to its topic parameter (see TOPIC_PARAM below).
+ALL_SOURCES = [
     ('local_clean',  'EKF local clean',  ( 50, 200,  90)),  # green
     ('local_noisy',  'EKF local noisy',  (210,  50, 200)),  # magenta
     ('global_clean', 'EKF global clean', ( 30, 200, 210)),  # cyan
@@ -52,6 +57,16 @@ SOURCES = [
     ('local_custom',  'EKF local (custom)',  (235, 220,  40)),  # yellow
     ('global_custom', 'EKF global (custom)', (245, 245, 245)),  # white
 ]
+
+# key → topic-parameter name.
+TOPIC_PARAM = {
+    'local_clean':  'ekf_clean_topic',
+    'local_noisy':  'ekf_noisy_topic',
+    'global_clean': 'ekf_global_clean_topic',
+    'global_noisy': 'ekf_global_noisy_topic',
+    'local_custom':  'ekf_local_custom_topic',
+    'global_custom': 'ekf_global_custom_topic',
+}
 
 
 def yaw_from_quaternion(q):
@@ -98,6 +113,7 @@ class RealtimeErrorPlotter(Node):
         super().__init__('realtime_error_plotter')
 
         self.declare_parameter('robot_name', 'husky')
+        self.declare_parameter('sources', ['all'])
         self.declare_parameter('gt_topic',   '/gazebo/model_states')
         self.declare_parameter('ekf_clean_topic',        '/odometry/ekf_clean')
         self.declare_parameter('ekf_noisy_topic',        '/odometry/ekf_noisy')
@@ -109,27 +125,35 @@ class RealtimeErrorPlotter(Node):
 
         self.robot_name = self.get_parameter('robot_name').value
         gt_topic        = self.get_parameter('gt_topic').value
-        topics = {
-            'local_clean':  self.get_parameter('ekf_clean_topic').value,
-            'local_noisy':  self.get_parameter('ekf_noisy_topic').value,
-            'global_clean': self.get_parameter('ekf_global_clean_topic').value,
-            'global_noisy': self.get_parameter('ekf_global_noisy_topic').value,
-            'local_custom':  self.get_parameter('ekf_local_custom_topic').value,
-            'global_custom': self.get_parameter('ekf_global_custom_topic').value,
-        }
+
+        # Resolve which sources to plot, preserving registry order.
+        requested = list(self.get_parameter('sources').value)
+        valid = {key for key, _, _ in ALL_SOURCES}
+        if 'all' not in requested:
+            unknown = [k for k in requested if k not in valid]
+            if unknown:
+                self.get_logger().warn(
+                    f"unknown source keys ignored: {unknown}; valid: {sorted(valid)}")
+        self.sources = [
+            (key, label, color) for key, label, color in ALL_SOURCES
+            if 'all' in requested or key in requested
+        ]
+
+        topics = {key: self.get_parameter(TOPIC_PARAM[key]).value
+                  for key, _, _ in self.sources}
 
         self.gt = LatestPose()
-        self.poses = {key: LatestPose() for key, _, _ in SOURCES}
+        self.poses = {key: LatestPose() for key, _, _ in self.sources}
 
         self.create_subscription(ModelStates, gt_topic, self._gt_callback, 10)
-        for key, _, _ in SOURCES:
+        for key, _, _ in self.sources:
             self.create_subscription(
                 Odometry, topics[key], self.poses[key].odom_callback, 10)
 
         self.get_logger().info(
             "realtime_error_plotter: GT='{}' (model '{}'), ".format(
                 gt_topic, self.robot_name)
-            + ", ".join(f"{k}='{topics[k]}'" for k, _, _ in SOURCES)
+            + ", ".join(f"{k}='{topics[k]}'" for k, _, _ in self.sources)
         )
 
     def _gt_callback(self, msg):
@@ -198,7 +222,7 @@ class ErrorPlotWindow(QtWidgets.QMainWindow):
         self._hdg_line = {}
         self._hdg_rmse_pos = {}
         self._hdg_rmse_neg = {}
-        for key, label, color in SOURCES:
+        for key, label, color in self.node.sources:
             self._pos_line[key] = self._pos_plot.plot(
                 pen=pg.mkPen(color, width=1), name=label)
             self._pos_rmse[key] = self._pos_plot.plot(
@@ -223,7 +247,7 @@ class ErrorPlotWindow(QtWidgets.QMainWindow):
         now = time.monotonic()
 
         sample = {}
-        for key, _, _ in SOURCES:
+        for key, _, _ in self.node.sources:
             x, y, yaw, ok = self.node.poses[key].get()
             if ok:
                 pos = math.sqrt((gx - x) ** 2 + (gy - y) ** 2)
@@ -243,12 +267,12 @@ class ErrorPlotWindow(QtWidgets.QMainWindow):
         t0 = self._buf[0][0]
 
         # Split buffer into per-source time + value lists (skip None entries).
-        ts = {key: [] for key, _, _ in SOURCES}
-        v_pos = {key: [] for key, _, _ in SOURCES}
-        v_hdg = {key: [] for key, _, _ in SOURCES}
+        ts = {key: [] for key, _, _ in self.node.sources}
+        v_pos = {key: [] for key, _, _ in self.node.sources}
+        v_hdg = {key: [] for key, _, _ in self.node.sources}
         for t, sm in self._buf:
             rel = t - t0
-            for key, _, _ in SOURCES:
+            for key, _, _ in self.node.sources:
                 if sm[key] is not None:
                     ts[key].append(rel)
                     v_pos[key].append(sm[key][0])
@@ -258,7 +282,7 @@ class ErrorPlotWindow(QtWidgets.QMainWindow):
         max_hdg = 5.0
         pos_titles = []
         hdg_titles = []
-        for key, label, _ in SOURCES:
+        for key, label, _ in self.node.sources:
             if not ts[key]:
                 continue
             r_pos = rmse(v_pos[key])

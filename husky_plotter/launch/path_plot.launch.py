@@ -1,3 +1,6 @@
+import os
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
@@ -5,23 +8,20 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
+    default_config = os.path.join(
+        get_package_share_directory('husky_plotter'), 'config', 'path_plot.yaml')
+
     return LaunchDescription([
-        DeclareLaunchArgument('robot_name', default_value='husky',
-                              description='Model name in /gazebo/model_states'),
-        DeclareLaunchArgument('size', default_value='20.0',
-                              description='Plot side length in metres (centred on origin)'),
-        DeclareLaunchArgument('rate', default_value='30.0',
-                              description='Plot refresh rate in Hz'),
+        DeclareLaunchArgument(
+            'config', default_value=default_config,
+            description='Path to the path-plotter params YAML. Edit that file '
+                        'to change which sources are plotted.'),
 
         Node(
             package='husky_plotter',
             executable='realtime_path_plotter',
             name='realtime_path_plotter_node',
             output='screen',
-            parameters=[{
-                'robot_name': LaunchConfiguration('robot_name'),
-                'size':       LaunchConfiguration('size'),
-                'rate':       LaunchConfiguration('rate'),
-            }]
+            parameters=[LaunchConfiguration('config')],
         ),
     ])

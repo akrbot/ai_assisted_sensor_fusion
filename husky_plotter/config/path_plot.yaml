@@ -1,0 +1,44 @@
+# Configuration for the real-time XY path plotter.
+#
+# Edit this file instead of remembering command-line args, then just run:
+#   ros2 launch husky_plotter path_plot.launch.py
+#
+# The node name below MUST stay as realtime_path_plotter_node (matches the
+# launch file) for these params to be picked up.
+
+realtime_path_plotter_node:
+  ros__parameters:
+    # Model name in /gazebo/model_states (ground truth).
+    robot_name: husky
+
+    # Which sources to plot. 'gt' (ground truth) is ALWAYS drawn.
+    # Use ['all'] for everything, or list only the keys you want, e.g.
+    #   sources: ['gps_clean']                      # GPS odom vs ground truth
+    #   sources: ['gps_clean', 'gps_noisy']         # both GPS odoms
+    #   sources: ['gps_clean', 'ekf_gclean']        # GPS + the global EKF it feeds
+    #
+    # Valid keys:
+    #   wheel_clean  wheel_noisy
+    #   gps_clean    gps_noisy
+    #   ekf_clean    ekf_noisy        (EKF local clean/noisy)
+    #   ekf_gclean   ekf_gnoisy       (EKF global clean/noisy)
+    #   ekf_lcustom  ekf_gcustom      (custom local/global)
+    # sources: ['all']
+    sources: ['ekf_gclean', 'ekf_gnoisy']
+
+    # Plot side length in metres (centred on origin) and refresh rate (Hz).
+    size: 20.0
+    rate: 30.0
+
+    # --- Per-source topic overrides (only change if your topics differ) ------
+    # gt_topic:          /gazebo/model_states
+    # wheel_clean_topic: /wheel/odom
+    # wheel_noisy_topic: /wheel/odom_noisy
+    # gps_clean_topic:   /odometry/gps_clean
+    # gps_noisy_topic:   /odometry/gps_noisy
+    # ekf_clean_topic:   /odometry/ekf_clean
+    # ekf_noisy_topic:   /odometry/ekf_noisy
+    # ekf_gclean_topic:  /odometry/ekf_global_clean
+    # ekf_gnoisy_topic:  /odometry/ekf_global_noisy
+    # ekf_lcustom_topic: /odometry/ekf_local
+    # ekf_gcustom_topic: /odometry/ekf_global

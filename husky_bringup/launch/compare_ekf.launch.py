@@ -39,8 +39,12 @@ from launch_ros.actions import Node
 def generate_launch_description():
     bringup_share = get_package_share_directory('husky_bringup')
     kf_share = get_package_share_directory('kalmanfilters')
+    plotter_share = get_package_share_directory('husky_plotter')
 
     plot = LaunchConfiguration('plot')
+
+    path_plot_cfg = os.path.join(plotter_share, 'config', 'path_plot.yaml')
+    error_plot_cfg = os.path.join(plotter_share, 'config', 'error_plot.yaml')
 
     ekf_local_cfg = os.path.join(kf_share, 'config', 'ekf_local.yaml')
     ekf_global_cfg = os.path.join(kf_share, 'config', 'ekf_global.yaml')
@@ -75,7 +79,7 @@ def generate_launch_description():
         executable='realtime_path_plotter',
         name='realtime_path_plotter_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[path_plot_cfg, {'use_sim_time': True}],
         condition=IfCondition(plot),
     )
     error_plot = Node(
@@ -83,7 +87,7 @@ def generate_launch_description():
         executable='realtime_error_plotter',
         name='realtime_error_plotter_node',
         output='screen',
-        parameters=[{'use_sim_time': True}],
+        parameters=[error_plot_cfg, {'use_sim_time': True}],
         condition=IfCondition(plot),
     )
 
