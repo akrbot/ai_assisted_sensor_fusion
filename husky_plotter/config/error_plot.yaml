@@ -13,23 +13,23 @@ realtime_error_plotter_node:
 
     # Which EKF estimates to compare against ground truth.
     # Use ['all'] for everything, or list only the keys you want, e.g.
-    #   sources: ['global_clean', 'global_noisy']
+    #   sources: ['ekf_gclean', 'ekf_gnoisy']
     #
-    # Valid keys:
-    #   local_clean    local_noisy
-    #   global_clean   global_noisy
-    #   local_custom   global_custom
+    # Valid keys (shared with path_plot.yaml):
+    #   ekf_lclean   ekf_lnoisy        (EKF local clean/noisy)
+    #   ekf_gclean   ekf_gnoisy        (EKF global clean/noisy)
+    #   ekf_lcustom  ekf_gcustom       (custom local/global)
     # sources: ['all']
-    sources: ['global_noisy', 'local_noisy'] 
+    sources: ['ekf_gnoisy', 'ekf_lnoisy', 'ekf_lcustom', 'ekf_gcustom']
 
     # Refresh rate (Hz).
     rate: 30.0
 
     # --- Per-source topic overrides (only change if your topics differ) ------
-    # gt_topic:                 /gazebo/model_states
-    # ekf_clean_topic:          /odometry/ekf_clean
-    # ekf_noisy_topic:          /odometry/ekf_noisy
-    # ekf_global_clean_topic:   /odometry/ekf_global_clean
-    # ekf_global_noisy_topic:   /odometry/ekf_global_noisy
-    # ekf_local_custom_topic:   /odometry/ekf_local
-    # ekf_global_custom_topic:  /odometry/ekf_global
+    # gt_topic:          /gazebo/model_states
+    # ekf_lclean_topic:  /odometry/ekf_clean
+    # ekf_lnoisy_topic:  /odometry/ekf_noisy
+    # ekf_gclean_topic:  /odometry/ekf_global_clean
+    # ekf_gnoisy_topic:  /odometry/ekf_global_noisy
+    # ekf_lcustom_topic: /odometry/ekf_local
+    # ekf_gcustom_topic: /odometry/ekf_global

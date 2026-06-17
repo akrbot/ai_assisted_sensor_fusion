@@ -7,7 +7,11 @@
 # State / config order (15):
 #   [x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az]
 
-ekf_local:
+# Top-level key is the '/**' wildcard so these params apply regardless of the
+# node name the launch file assigns (e.g. 'ekf_local' in sim_custom_ekf vs
+# 'ekf_local_custom' in compare_ekf). A literal node name here would silently
+# fail to load on a mismatch, dropping output_topic back to the base default.
+/**:
   ros__parameters:
     use_sim_time: true
     frequency: 50.0

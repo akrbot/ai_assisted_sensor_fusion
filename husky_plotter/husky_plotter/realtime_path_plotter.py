@@ -13,8 +13,8 @@ Available source keys (use these in ``sources``):
   wheel_noisy     Wheel odometry noisy       /wheel/odom_noisy
   gps_clean       GPS odometry clean         /odometry/gps_clean
   gps_noisy       GPS odometry noisy         /odometry/gps_noisy
-  ekf_clean       EKF local clean            /odometry/ekf_clean
-  ekf_noisy       EKF local noisy            /odometry/ekf_noisy
+  ekf_lclean      EKF local clean            /odometry/ekf_clean
+  ekf_lnoisy      EKF local noisy            /odometry/ekf_noisy
   ekf_gclean      EKF global clean           /odometry/ekf_global_clean
   ekf_gnoisy      EKF global noisy           /odometry/ekf_global_noisy
   ekf_lcustom     EKF local (custom)         /odometry/ekf_local
@@ -72,9 +72,9 @@ SOURCES = [
                (240, 160,  30), _DASH,  '+', width=2, symbol_size=12),
     SourceSpec('gps_noisy',   'GPS odom (noisy)',    '/odometry/gps_noisy',
                (200,  80,  80), _DASH,  'x', width=2, symbol_size=12),
-    SourceSpec('ekf_clean',   'EKF local clean',     '/odometry/ekf_clean',
+    SourceSpec('ekf_lclean',  'EKF local clean',     '/odometry/ekf_clean',
                ( 50, 200,  90), _DASH,  's'),
-    SourceSpec('ekf_noisy',   'EKF local noisy',     '/odometry/ekf_noisy',
+    SourceSpec('ekf_lnoisy',  'EKF local noisy',     '/odometry/ekf_noisy',
                (210,  50, 200), _DASH,  's'),
     SourceSpec('ekf_gclean',  'EKF global clean',    '/odometry/ekf_global_clean',
                ( 30, 200, 210), _DASH,  't'),

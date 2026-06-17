@@ -20,11 +20,11 @@ realtime_path_plotter_node:
     # Valid keys:
     #   wheel_clean  wheel_noisy
     #   gps_clean    gps_noisy
-    #   ekf_clean    ekf_noisy        (EKF local clean/noisy)
+    #   ekf_lclean   ekf_lnoisy       (EKF local clean/noisy)
     #   ekf_gclean   ekf_gnoisy       (EKF global clean/noisy)
     #   ekf_lcustom  ekf_gcustom      (custom local/global)
     # sources: ['all']
-    sources: ['ekf_gnoisy', 'ekf_noisy']
+    sources: ['ekf_gnoisy', 'ekf_lnoisy', 'ekf_lcustom', 'ekf_gcustom']
 
     # Plot side length in metres (centred on origin) and refresh rate (Hz).
     size: 20.0
@@ -36,8 +36,8 @@ realtime_path_plotter_node:
     # wheel_noisy_topic: /wheel/odom_noisy
     # gps_clean_topic:   /odometry/gps_clean
     # gps_noisy_topic:   /odometry/gps_noisy
-    # ekf_clean_topic:   /odometry/ekf_clean
-    # ekf_noisy_topic:   /odometry/ekf_noisy
+    # ekf_lclean_topic:  /odometry/ekf_clean
+    # ekf_lnoisy_topic:  /odometry/ekf_noisy
     # ekf_gclean_topic:  /odometry/ekf_global_clean
     # ekf_gnoisy_topic:  /odometry/ekf_global_noisy
     # ekf_lcustom_topic: /odometry/ekf_local

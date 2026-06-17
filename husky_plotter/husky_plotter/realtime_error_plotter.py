@@ -20,14 +20,11 @@ over only the visible samples, so it reflects recent performance.
 Params:
   ~robot_name                (default: husky)
   ~sources                   (default: ['all'])  which EKF estimates to plot.
-                             Valid keys: local_clean, local_noisy,
-                             global_clean, global_noisy, local_custom,
-                             global_custom. Use ['all'] for everything.
+                             Valid keys: ekf_lclean, ekf_lnoisy,
+                             ekf_gclean, ekf_gnoisy, ekf_lcustom,
+                             ekf_gcustom. Use ['all'] for everything.
   ~gt_topic                  (default: /gazebo/model_states)
-  ~ekf_clean_topic           (default: /odometry/ekf_clean)
-  ~ekf_noisy_topic           (default: /odometry/ekf_noisy)
-  ~ekf_global_clean_topic    (default: /odometry/ekf_global_clean)
-  ~ekf_global_noisy_topic    (default: /odometry/ekf_global_noisy)
+  ~<key>_topic               per-source topic override (e.g. ~ekf_lclean_topic)
   ~rate                      (default: 30.0)   refresh rate in Hz
 """
 
@@ -47,26 +44,17 @@ from pyqtgraph.Qt import QtCore, QtWidgets
 
 WINDOW_SECS = 20.0
 
-# Source key → (display label, colour). Order defines plot/legend order.
-# Each key also maps to its topic parameter (see TOPIC_PARAM below).
+# Source key → (display label, default topic, colour). Order defines plot/legend
+# order. Each source's topic is overridable via the ~<key>_topic parameter,
+# matching the convention used by the path plotter so both configs share keys.
 ALL_SOURCES = [
-    ('local_clean',  'EKF local clean',  ( 50, 200,  90)),  # green
-    ('local_noisy',  'EKF local noisy',  (210,  50, 200)),  # magenta
-    ('global_clean', 'EKF global clean', ( 30, 200, 210)),  # cyan
-    ('global_noisy', 'EKF global noisy', (150,  80, 220)),  # purple
-    ('local_custom',  'EKF local (custom)',  (235, 220,  40)),  # yellow
-    ('global_custom', 'EKF global (custom)', (245, 245, 245)),  # white
+    ('ekf_lclean',  'EKF local clean',     '/odometry/ekf_clean',        ( 50, 200,  90)),  # green
+    ('ekf_lnoisy',  'EKF local noisy',     '/odometry/ekf_noisy',        (210,  50, 200)),  # magenta
+    ('ekf_gclean',  'EKF global clean',    '/odometry/ekf_global_clean', ( 30, 200, 210)),  # cyan
+    ('ekf_gnoisy',  'EKF global noisy',    '/odometry/ekf_global_noisy', (150,  80, 220)),  # purple
+    ('ekf_lcustom', 'EKF local (custom)',  '/odometry/ekf_local',        (235, 220,  40)),  # yellow
+    ('ekf_gcustom', 'EKF global (custom)', '/odometry/ekf_global',       (245, 245, 245)),  # white
 ]
-
-# key → topic-parameter name.
-TOPIC_PARAM = {
-    'local_clean':  'ekf_clean_topic',
-    'local_noisy':  'ekf_noisy_topic',
-    'global_clean': 'ekf_global_clean_topic',
-    'global_noisy': 'ekf_global_noisy_topic',
-    'local_custom':  'ekf_local_custom_topic',
-    'global_custom': 'ekf_global_custom_topic',
-}
 
 
 def yaw_from_quaternion(q):
@@ -115,12 +103,8 @@ class RealtimeErrorPlotter(Node):
         self.declare_parameter('robot_name', 'husky')
         self.declare_parameter('sources', ['all'])
         self.declare_parameter('gt_topic',   '/gazebo/model_states')
-        self.declare_parameter('ekf_clean_topic',        '/odometry/ekf_clean')
-        self.declare_parameter('ekf_noisy_topic',        '/odometry/ekf_noisy')
-        self.declare_parameter('ekf_global_clean_topic', '/odometry/ekf_global_clean')
-        self.declare_parameter('ekf_global_noisy_topic', '/odometry/ekf_global_noisy')
-        self.declare_parameter('ekf_local_custom_topic',  '/odometry/ekf_local')
-        self.declare_parameter('ekf_global_custom_topic', '/odometry/ekf_global')
+        for key, _, topic, _ in ALL_SOURCES:
+            self.declare_parameter(f'{key}_topic', topic)
         self.declare_parameter('rate', 30.0)
 
         self.robot_name = self.get_parameter('robot_name').value
@@ -128,18 +112,18 @@ class RealtimeErrorPlotter(Node):
 
         # Resolve which sources to plot, preserving registry order.
         requested = list(self.get_parameter('sources').value)
-        valid = {key for key, _, _ in ALL_SOURCES}
+        valid = {key for key, _, _, _ in ALL_SOURCES}
         if 'all' not in requested:
             unknown = [k for k in requested if k not in valid]
             if unknown:
                 self.get_logger().warn(
                     f"unknown source keys ignored: {unknown}; valid: {sorted(valid)}")
         self.sources = [
-            (key, label, color) for key, label, color in ALL_SOURCES
+            (key, label, color) for key, label, _, color in ALL_SOURCES
             if 'all' in requested or key in requested
         ]
 
-        topics = {key: self.get_parameter(TOPIC_PARAM[key]).value
+        topics = {key: self.get_parameter(f'{key}_topic').value
                   for key, _, _ in self.sources}
 
         self.gt = LatestPose()
