@@ -127,6 +127,12 @@ def generate_launch_description():
     # gps_odom's automatic IMU/odom alignment, which cannot detect the flip.
     GPS_ENU_TO_MAP_YAW = 3.141592653589793
 
+    # Multiplier on the GPS X-Y covariance published to the global EKF. The raw
+    # RTK fix is ±0.1 m (var 0.01); at this accuracy we want the EKF to trust GPS
+    # directly, so the covariance is left at the raw sensor value (1.0). Raise it
+    # to smooth a jumpier estimate; lower for snappier tracking.
+    GPS_XY_COV_SCALE = 1.0
+
     # GPS → local XY odometry (clean): /gps/fix → /odometry/gps_clean (map frame)
     gps_odom_clean = Node(
         package='husky_sensor_sim',
@@ -139,6 +145,7 @@ def generate_launch_description():
             'odom_topic': '/odometry/gps_clean',
             'frame_id': 'map',
             'yaw_offset': GPS_ENU_TO_MAP_YAW,
+            'xy_cov_scale': GPS_XY_COV_SCALE,
         }],
     )
 
@@ -154,6 +161,7 @@ def generate_launch_description():
             'odom_topic': '/odometry/gps_noisy',
             'frame_id': 'map',
             'yaw_offset': GPS_ENU_TO_MAP_YAW,
+            'xy_cov_scale': GPS_XY_COV_SCALE,
         }],
     )
 

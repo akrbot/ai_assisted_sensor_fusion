@@ -24,7 +24,7 @@ realtime_path_plotter_node:
     #   ekf_gclean   ekf_gnoisy       (EKF global clean/noisy)
     #   ekf_lcustom  ekf_gcustom      (custom local/global)
     # sources: ['all']
-    sources: ['ekf_gclean', 'ekf_gnoisy']
+    sources: ['ekf_gnoisy', 'ekf_noisy']
 
     # Plot side length in metres (centred on origin) and refresh rate (Hz).
     size: 20.0

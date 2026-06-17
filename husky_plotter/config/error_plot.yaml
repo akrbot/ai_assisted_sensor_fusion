@@ -20,7 +20,7 @@ realtime_error_plotter_node:
     #   global_clean   global_noisy
     #   local_custom   global_custom
     # sources: ['all']
-    sources: ['global_clean', 'global_noisy'] 
+    sources: ['global_noisy', 'local_noisy'] 
 
     # Refresh rate (Hz).
     rate: 30.0

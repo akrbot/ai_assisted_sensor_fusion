@@ -41,6 +41,10 @@ Params:
   ~yaw_offset      (default: NaN)  manual ENU→map yaw (rad). When finite this
                                    overrides the automatic IMU/odom alignment.
   ~default_xy_cov  (default: 4.0)  fallback X-Y variance (m²) if fix has none
+  ~xy_cov_scale    (default: 1.0)  multiplier applied to the published X-Y
+                                   covariance. Raise it (>1) to make a global
+                                   EKF trust GPS less and produce a smoother,
+                                   less jumpy estimate; the raw fix is unchanged.
 """
 
 import math
@@ -71,6 +75,7 @@ class GpsOdomNode(Node):
         self.declare_parameter('ref_odom_topic', '/wheel/odom')
         self.declare_parameter('yaw_offset', float('nan'))
         self.declare_parameter('default_xy_cov', 4.0)
+        self.declare_parameter('xy_cov_scale', 1.0)
 
         fix_topic = self.get_parameter('fix_topic').value
         odom_topic = self.get_parameter('odom_topic').value
@@ -80,6 +85,7 @@ class GpsOdomNode(Node):
         ref_odom_topic = self.get_parameter('ref_odom_topic').value
         self.manual_yaw_offset = float(self.get_parameter('yaw_offset').value)
         self.default_xy_cov = float(self.get_parameter('default_xy_cov').value)
+        self.xy_cov_scale = float(self.get_parameter('xy_cov_scale').value)
 
         self._origin = None        # (lat0, lon0, alt0, m_per_deg_lon)
         self._yaw_offset = None    # ENU→map rotation, latched once
@@ -191,6 +197,10 @@ class GpsOdomNode(Node):
         else:
             cov[0] = self.default_xy_cov
             cov[7] = self.default_xy_cov
+        # Inflate X-Y covariance so a downstream EKF can be made to trust GPS
+        # less (smoother estimate) without touching the raw sensor.
+        cov[0] *= self.xy_cov_scale
+        cov[7] *= self.xy_cov_scale
         cov[14] = 1e6   # z   — unused
         cov[21] = 1e6   # roll
         cov[28] = 1e6   # pitch
