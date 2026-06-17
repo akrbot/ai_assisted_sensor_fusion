@@ -9,13 +9,16 @@ Compares the four EKF estimates against Gazebo ground truth
   - EKF global clean   (/odometry/ekf_global_clean)   cyan
   - EKF global noisy   (/odometry/ekf_global_noisy)   purple
 
-Shows two subplots:
+Shows two bar-chart subplots, one bar per source (source labels on the
+X-axis), with bar height = the instantaneous error at the current sample:
 
-  - Position error : Euclidean distance (m) for each source + window RMSE
-  - Heading error  : yaw difference (°)  for each source + window RMSE ±band
+  - Position error : Euclidean distance (m) for each source
+  - Heading error  : yaw difference (°)  for each source
 
-The X-axis is a fixed 20-second rolling time window. RMSE is computed
-over only the visible samples, so it reflects recent performance.
+For each source two grouped bars are drawn: the bright bar is the
+instantaneous error and the dimmer bar beside it is the RMSE over a
+rolling window. Each bar is labelled with its value, and the worst
+(largest magnitude) instantaneous source is flagged with a star marker.
 
 Params:
   ~robot_name                (default: husky)
@@ -41,8 +44,6 @@ from gazebo_msgs.msg import ModelStates
 import pyqtgraph as pg
 from pyqtgraph.Qt import QtCore, QtWidgets
 
-
-WINDOW_SECS = 20.0
 
 # Source key → (display label, default topic, colour). Order defines plot/legend
 # order. Each source's topic is overridable via the ~<key>_topic parameter,
@@ -71,6 +72,13 @@ def rmse(vals):
     if not vals:
         return 0.0
     return math.sqrt(sum(v ** 2 for v in vals) / len(vals))
+
+
+# Number of seconds of history used to compute the rolling RMSE bars.
+RMSE_WINDOW_SECS = 20.0
+
+# Peak-hold window: each bar's marker shows the max value over the last N secs.
+PEAK_WINDOW_SECS = 3.0
 
 
 class LatestPose:
@@ -162,8 +170,13 @@ class ErrorPlotWindow(QtWidgets.QMainWindow):
         self.node = node
         self.rate = float(node.get_parameter('rate').value)
 
-        # Rolling buffer entries: (t, {key: (pos_err, hdg_err) or None})
-        self._buf: deque = deque()
+        # Per-source rolling history of (pos_err, hdg_err) for the RMSE bars.
+        maxlen = max(1, int(self.rate * RMSE_WINDOW_SECS))
+        self._hist = {key: deque(maxlen=maxlen)
+                      for key, _, _ in node.sources}
+
+        # Per-source peak-hold history of (t, pos_err, hdg_err) over PEAK_WINDOW.
+        self._peak = {key: deque() for key, _, _ in node.sources}
 
         self._build_ui()
 
@@ -180,44 +193,80 @@ class ErrorPlotWindow(QtWidgets.QMainWindow):
         widget = pg.GraphicsLayoutWidget()
         self.setCentralWidget(widget)
 
+        # Two grouped bars per source: instantaneous (left, bright) and RMSE
+        # (right, dimmer). Tick labels sit at the group centre (integer index).
+        self._keys = [key for key, _, _ in self.node.sources]
+        self._xs = list(range(len(self._keys)))
+        self._x_inst = [i - 0.16 for i in self._xs]
+        self._x_rmse = [i + 0.16 for i in self._xs]
+        self._bw = 0.3
+        ticks = [list(enumerate(label for _, label, _ in self.node.sources))]
+
+        # Bright brushes for the instantaneous bars, dim ones for the RMSE bars.
+        brushes = [pg.mkBrush(c[0], c[1], c[2], 220)
+                   for _, _, c in self.node.sources]
+        rmse_brushes = [pg.mkBrush(c[0], c[1], c[2], 90)
+                        for _, _, c in self.node.sources]
+
         # ── position error subplot ─────────────────────────────────────────
         self._pos_plot = widget.addPlot(row=0, col=0, title="Position error")
-        self._pos_plot.setLabel("left",   "error", units="m")
-        self._pos_plot.setLabel("bottom", "time",  units="s")
-        self._pos_plot.showGrid(x=True, y=True, alpha=0.3)
-        self._pos_plot.setXRange(0, WINDOW_SECS)
+        self._pos_plot.setLabel("left", "error", units="m")
+        self._pos_plot.showGrid(x=False, y=True, alpha=0.3)
+        self._pos_plot.getAxis("bottom").setTicks(ticks)
+        self._pos_plot.setXRange(-0.5, len(self._keys) - 0.5)
         self._pos_plot.setYRange(0, 1.0)
-        self._pos_plot.addLegend(offset=(10, 10))
+        self._pos_bars = pg.BarGraphItem(
+            x=self._x_inst, height=[0] * len(self._xs), width=self._bw,
+            pen=None, brushes=brushes)
+        self._pos_plot.addItem(self._pos_bars)
+        self._pos_rmse_bars = pg.BarGraphItem(
+            x=self._x_rmse, height=[0] * len(self._xs), width=self._bw,
+            pen=None, brushes=rmse_brushes)
+        self._pos_plot.addItem(self._pos_rmse_bars)
+        # Value labels above each position bar.
+        self._pos_txt = []
+        for x, (_, _, c) in zip(self._xs, self.node.sources):
+            t = pg.TextItem(color=c, anchor=(0.5, 1.0))
+            self._pos_plot.addItem(t)
+            self._pos_txt.append(t)
+        # Per-bar peak-hold markers (max over the last PEAK_WINDOW_SECS).
+        self._pos_peak = pg.ScatterPlotItem(
+            size=12, pen=pg.mkPen('w', width=2), brush=None, symbol='t1')
+        self._pos_plot.addItem(self._pos_peak)
+        # Marker on the worst (max) source.
+        self._pos_max_dot = pg.ScatterPlotItem(
+            size=14, pen=pg.mkPen('w', width=2), brush=None, symbol='star')
+        self._pos_plot.addItem(self._pos_max_dot)
 
         # ── heading error subplot ──────────────────────────────────────────
         widget.nextRow()
         self._hdg_plot = widget.addPlot(row=1, col=0, title="Heading error")
-        self._hdg_plot.setLabel("left",   "error", units="°")
-        self._hdg_plot.setLabel("bottom", "time",  units="s")
-        self._hdg_plot.showGrid(x=True, y=True, alpha=0.3)
-        self._hdg_plot.setXRange(0, WINDOW_SECS)
+        self._hdg_plot.setLabel("left", "error", units="°")
+        self._hdg_plot.showGrid(x=False, y=True, alpha=0.3)
+        self._hdg_plot.getAxis("bottom").setTicks(ticks)
+        self._hdg_plot.setXRange(-0.5, len(self._keys) - 0.5)
         self._hdg_plot.setYRange(-30, 30)
         self._hdg_plot.addLine(y=0, pen=pg.mkPen((120, 120, 120), width=1))
-        self._hdg_plot.addLegend(offset=(10, 10))
-
-        # Per-source curves: position line + RMSE line, heading line + ±RMSE band.
-        self._pos_line = {}
-        self._pos_rmse = {}
-        self._hdg_line = {}
-        self._hdg_rmse_pos = {}
-        self._hdg_rmse_neg = {}
-        for key, label, color in self.node.sources:
-            self._pos_line[key] = self._pos_plot.plot(
-                pen=pg.mkPen(color, width=1), name=label)
-            self._pos_rmse[key] = self._pos_plot.plot(
-                pen=pg.mkPen(color, width=2, style=QtCore.Qt.DashLine),
-                name=f"{label} RMSE")
-            self._hdg_line[key] = self._hdg_plot.plot(
-                pen=pg.mkPen(color, width=1), name=label)
-            self._hdg_rmse_pos[key] = self._hdg_plot.plot(
-                pen=pg.mkPen(color, width=2, style=QtCore.Qt.DashLine))
-            self._hdg_rmse_neg[key] = self._hdg_plot.plot(
-                pen=pg.mkPen(color, width=2, style=QtCore.Qt.DashLine))
+        self._hdg_bars = pg.BarGraphItem(
+            x=self._x_inst, height=[0] * len(self._xs), width=self._bw,
+            pen=None, brushes=brushes)
+        self._hdg_plot.addItem(self._hdg_bars)
+        # RMSE is unsigned; draw it as a magnitude bar from zero.
+        self._hdg_rmse_bars = pg.BarGraphItem(
+            x=self._x_rmse, height=[0] * len(self._xs), width=self._bw,
+            pen=None, brushes=rmse_brushes)
+        self._hdg_plot.addItem(self._hdg_rmse_bars)
+        self._hdg_txt = []
+        for x, (_, _, c) in zip(self._xs, self.node.sources):
+            t = pg.TextItem(color=c, anchor=(0.5, 1.0))
+            self._hdg_plot.addItem(t)
+            self._hdg_txt.append(t)
+        self._hdg_peak = pg.ScatterPlotItem(
+            size=12, pen=pg.mkPen('w', width=2), brush=None, symbol='t1')
+        self._hdg_plot.addItem(self._hdg_peak)
+        self._hdg_max_dot = pg.ScatterPlotItem(
+            size=14, pen=pg.mkPen('w', width=2), brush=None, symbol='star')
+        self._hdg_plot.addItem(self._hdg_max_dot)
 
     def _update(self):
         if not rclpy.ok():
@@ -229,68 +278,75 @@ class ErrorPlotWindow(QtWidgets.QMainWindow):
             return
 
         now = time.monotonic()
+        cutoff = now - PEAK_WINDOW_SECS
 
-        sample = {}
+        # Instantaneous error per source, rolling RMSE, and 3 s peak-hold.
+        pos_vals = []
+        hdg_vals = []
+        pos_rmse = []
+        hdg_rmse = []
+        pos_peak = []
+        hdg_peak = []
         for key, _, _ in self.node.sources:
             x, y, yaw, ok = self.node.poses[key].get()
             if ok:
-                pos = math.sqrt((gx - x) ** 2 + (gy - y) ** 2)
-                hdg = math.degrees(wrap_angle(g_yaw - yaw))
-                sample[key] = (pos, hdg)
+                p = math.sqrt((gx - x) ** 2 + (gy - y) ** 2)
+                h = math.degrees(wrap_angle(g_yaw - yaw))
+                self._hist[key].append((p, h))
+                self._peak[key].append((now, p, h))
             else:
-                sample[key] = None
-        self._buf.append((now, sample))
+                p = h = 0.0
+            pos_vals.append(p)
+            hdg_vals.append(h)
+            hist = self._hist[key]
+            pos_rmse.append(rmse([e[0] for e in hist]))
+            hdg_rmse.append(rmse([e[1] for e in hist]))
 
-        # Drop samples older than the rolling window.
-        cutoff = now - WINDOW_SECS
-        while self._buf and self._buf[0][0] < cutoff:
-            self._buf.popleft()
-        if not self._buf:
-            return
+            # Drop peak samples older than the 3 s window, then take the max.
+            pk = self._peak[key]
+            while pk and pk[0][0] < cutoff:
+                pk.popleft()
+            pos_peak.append(max((e[1] for e in pk), default=p))
+            hdg_peak.append(max((e[2] for e in pk), key=abs, default=h))
 
-        t0 = self._buf[0][0]
+        self._pos_bars.setOpts(x=self._x_inst, height=pos_vals)
+        self._pos_rmse_bars.setOpts(x=self._x_rmse, height=pos_rmse)
+        self._hdg_bars.setOpts(x=self._x_inst, height=hdg_vals)
+        self._hdg_rmse_bars.setOpts(x=self._x_rmse, height=hdg_rmse)
 
-        # Split buffer into per-source time + value lists (skip None entries).
-        ts = {key: [] for key, _, _ in self.node.sources}
-        v_pos = {key: [] for key, _, _ in self.node.sources}
-        v_hdg = {key: [] for key, _, _ in self.node.sources}
-        for t, sm in self._buf:
-            rel = t - t0
-            for key, _, _ in self.node.sources:
-                if sm[key] is not None:
-                    ts[key].append(rel)
-                    v_pos[key].append(sm[key][0])
-                    v_hdg[key].append(sm[key][1])
+        # 3 s peak-hold markers, one above each instantaneous bar.
+        self._pos_peak.setData(self._x_inst, pos_peak)
+        self._hdg_peak.setData(self._x_inst, hdg_peak)
 
-        max_pos = 0.05
-        max_hdg = 5.0
-        pos_titles = []
-        hdg_titles = []
-        for key, label, _ in self.node.sources:
-            if not ts[key]:
-                continue
-            r_pos = rmse(v_pos[key])
-            r_hdg = rmse(v_hdg[key])
+        # Value labels: instantaneous + RMSE + 3 s peak.
+        for t, x, v, r, pk in zip(
+                self._pos_txt, self._xs, pos_vals, pos_rmse, pos_peak):
+            t.setText(f"{v:.3f}\nrmse {r:.3f}\npeak {pk:.3f}")
+            t.setPos(x, max(v, r, pk))
+        for t, x, v, r, pk in zip(
+                self._hdg_txt, self._xs, hdg_vals, hdg_rmse, hdg_peak):
+            t.setText(f"{v:.2f}\nrmse {r:.2f}\npeak {pk:.2f}")
+            t.setAnchor((0.5, 1.0 if v >= 0 else 0.0))
+            t.setPos(x, v)
 
-            self._pos_line[key].setData(ts[key], v_pos[key])
-            self._pos_rmse[key].setData([ts[key][0], ts[key][-1]], [r_pos, r_pos])
+        # Mark the worst source (largest magnitude) in each subplot.
+        pi = max(self._xs, key=lambda i: pos_vals[i])
+        self._pos_max_dot.setData([self._x_inst[pi]], [pos_vals[pi]])
+        hi = max(self._xs, key=lambda i: abs(hdg_vals[i]))
+        self._hdg_max_dot.setData([self._x_inst[hi]], [hdg_vals[hi]])
 
-            self._hdg_line[key].setData(ts[key], v_hdg[key])
-            self._hdg_rmse_pos[key].setData([ts[key][0], ts[key][-1]], [ r_hdg,  r_hdg])
-            self._hdg_rmse_neg[key].setData([ts[key][0], ts[key][-1]], [-r_hdg, -r_hdg])
+        max_pos = max(0.05, max(pos_vals), max(pos_rmse), max(pos_peak))
+        max_hdg = max(5.0, max(abs(v) for v in hdg_vals), max(hdg_rmse),
+                      max(abs(v) for v in hdg_peak))
+        self._pos_plot.setYRange(0, max_pos * 1.25)
+        self._hdg_plot.setYRange(-max_hdg * 1.25, max_hdg * 1.25)
 
-            max_pos = max(max_pos, max(v_pos[key]), r_pos)
-            max_hdg = max(max_hdg, max(abs(e) for e in v_hdg[key]), r_hdg)
-            pos_titles.append(f"{label}: {r_pos:.3f} m")
-            hdg_titles.append(f"{label}: {r_hdg:.2f}°")
-
-        self._pos_plot.setXRange(0, WINDOW_SECS)
-        self._pos_plot.setYRange(0, max_pos * 1.15)
-        self._pos_plot.setTitle("Position error  |  " + "   ".join(pos_titles))
-
-        self._hdg_plot.setXRange(0, WINDOW_SECS)
-        self._hdg_plot.setYRange(-max_hdg * 1.15, max_hdg * 1.15)
-        self._hdg_plot.setTitle("Heading error  |  " + "   ".join(hdg_titles))
+        self._pos_plot.setTitle(
+            f"Position error  (bright = instant, dim = RMSE)  |  worst: "
+            f"{self.node.sources[pi][1]} {pos_vals[pi]:.3f} m")
+        self._hdg_plot.setTitle(
+            f"Heading error  (bright = instant, dim = RMSE)  |  worst: "
+            f"{self.node.sources[hi][1]} {hdg_vals[hi]:.2f}°")
 
 
 def main(args=None):
