@@ -17,12 +17,12 @@ class EkfLocalNode(EkfNodeBase):
 
     def configure_sensors(self):
         # 15-bool configs, same layout as robot_localization.
-        self.declare_parameter('odom0', '/wheel/odom')
+        self.declare_parameter('odom0', '/wheel/odom_noisy')
         self.declare_parameter('odom0_config', [
             False, False, False, False, False, False,
             True, False, False, False, False, True,
             False, False, False])
-        self.declare_parameter('imu0', '/imu/data')
+        self.declare_parameter('imu0', '/imu/data_noisy')
         self.declare_parameter('imu0_config', [
             False, False, False, False, False, True,
             False, False, False, False, False, True,

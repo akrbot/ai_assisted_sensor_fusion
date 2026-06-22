@@ -50,17 +50,17 @@ class EkfGlobalNode(EkfNodeBase):
         self.tf_listener = TransformListener(self.tf_buffer, self)
 
     def configure_sensors(self):
-        self.declare_parameter('odom0', '/wheel/odom')
+        self.declare_parameter('odom0', '/wheel/odom_noisy')
         self.declare_parameter('odom0_config', [
             False, False, False, False, False, False,
             True, False, False, False, False, True,
             False, False, False])
-        self.declare_parameter('imu0', '/imu/data')
+        self.declare_parameter('imu0', '/imu/data_noisy')
         self.declare_parameter('imu0_config', [
             False, False, False, False, False, True,
             False, False, False, False, False, True,
             False, False, False])
-        self.declare_parameter('odom1', '/odometry/gps_clean')
+        self.declare_parameter('odom1', '/odometry/gps_noisy')
         self.declare_parameter('odom1_config', [
             True, True, False, False, False, False,
             False, False, False, False, False, False,

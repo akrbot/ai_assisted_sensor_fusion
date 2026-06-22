@@ -6,7 +6,7 @@
 > Update this file whenever the plan, methods, or constraints change. Date every
 > significant change in the Changelog at the bottom.
 >
-> **Last updated:** 2026-06-12
+> **Last updated:** 2026-06-19
 
 ---
 
@@ -81,17 +81,30 @@ benchmark against the adaptive/robust baselines above, not just static-R.
 | Ground truth | `/gazebo/model_states` | True pose from Gazebo — **our label source** |
 | Clean wheel odom | `/wheel/odom` | Gazebo diff-drive plugin |
 | Clean IMU | `/imu/data` | Gazebo IMU plugin, 100 Hz |
+| Clean GPS | `/gps/fix` | Gazebo GPS plugin, 10 Hz, RTK-grade (≈0.1 m) |
 | Faulted wheel odom | `/wheel/odom_noisy` | `noisy_wheel_odom` node, per-encoder faults |
 | Faulted IMU | `/imu/data_noisy` | `imu_fault_injector` node, per-axis/-sensor/global faults |
-| Clean EKF | `ekf_clean` → `/odometry/ekf_clean` | owns `odom→base_footprint` TF |
-| Noisy EKF | `ekf_noisy` → `/odometry/ekf_noisy` | static-R baseline |
-| Path plotter | `realtime_path_plotter` | XY vs GT |
-| Error plotter | `realtime_error_plotter` | position/heading RMSE vs GT (20 s window) |
+| Faulted GPS | `/gps/fix_noisy` | `gps_fault_injector` node, noise/bias/drift/multipath/jump |
+| GPS → map XY | `gps_odom_{clean,noisy}` → `/odometry/gps_{clean,noisy}` | projects fixes to map frame (ENU→map aligned) |
+| RL local EKF | `ekf_clean`/`ekf_noisy` → `/odometry/ekf_{clean,noisy}` | static-R baselines (odom frame); clean owns `odom→base_footprint` |
+| RL global EKF | `ekf_global`/`ekf_global_noisy` → `/odometry/ekf_global_{clean,noisy}` | static-R + GPS (map frame); clean owns `map→odom` |
+| **Custom EKF** | `kalmanfilters` `ekf_local`/`ekf_global` → `/odometry/ekf_{local,global}` | **hand-rolled 15-state EKF — own-the-filter baseline for adaptive R** |
+| Fault web dashboard | `fault_web` → `http://localhost:8080` | browser UI over the three injectors' param services |
+| Path plotter | `realtime_path_plotter` | XY vs GT, configurable source set |
+| Error plotter | `realtime_error_plotter` | position/heading RMSE vs GT (20 s window), configurable source set |
 
-**Fault injection** is fully runtime-controllable via `ros2 param set` (see
-`husky_sensor_sim/FAULT_INJECTION.md`). Fault modes available:
+**Fault injection** is fully runtime-controllable via `ros2 param set` **or the
+`fault_web` browser dashboard** (see `husky_sensor_sim/FAULT_INJECTION.md`).
+Fault modes available:
 - Encoders (×4): `noise_sigma`, `bias`, `scale`, `spike_*`, `failure_mode` (none/dropout/stuck)
 - IMU: per-axis (`noise_sigma`/`bias`/`scale`/`drift_rate`/`dead`), per-sensor (`spike_*`/`saturation_*`), global (`dropout`/`stuck`/`intermittent`)
+- GPS: per-axis (`noise_sigma`/`bias`/`drift_rate`/`dead`), horizontal (`spike_*` multipath / `jump_*`), global (`dropout`/`stuck`/`intermittent`)
+
+> **Custom EKF status:** the from-scratch 15-state EKF (`kalmanfilters`) is built
+> and runs both local and global filters, validated side-by-side against
+> robot_localization via `compare_ekf.launch.py`. This means Section 4.2's "full
+> custom EKF" already exists — the adaptive-R work can target it directly rather
+> than only the covariance-rewriting shim.
 
 **Key physical constants:** wheel_radius=0.1651 m, track=0.555 m, wheelbase=0.512 m.
 
@@ -187,11 +200,20 @@ Keep this a tunable, comparable component.
       types, onset latency) and where it doesn't.
 
 ### Phase 4 — GPS + global fusion (highest-impact extension)
-- [ ] Add GPS sensor (clean + noisy) and a **global EKF in the `map` frame** via
-      `navsat_transform` (standard two-EKF `robot_localization` pattern).
-- [ ] Add GPS-specific faults: **multipath/NLOS**, jumps, dropouts, degraded HDOP.
+- [x] Add GPS sensor (clean + noisy) and a **global EKF in the `map` frame**. Done
+      via a `gps_odom` projector (`/gps/fix` → map-frame XY odometry, ENU→map
+      aligned — see `GPS_ODOM_FRAME.md`) fused as `odom1` in both the RL global
+      EKFs and the custom global EKF. (Hand-rolled rather than `navsat_transform`.)
+- [x] Add GPS-specific faults: **multipath** spikes, **jumps**, dropouts, drift,
+      bias, stuck, intermittent (`gps_fault_injector`).
 - [ ] Extend reliability model to GPS (NLOS detection is the headline result).
 - [ ] This is the strongest publishable story — prioritize reaching it.
+
+> **Note (2026-06-19):** the GPS *infrastructure* (sensor, faults, global fusion)
+> is done across both the RL and custom stacks, ahead of the original ordering.
+> The remaining Phase 4 work is the GPS reliability **model** (Phases 1–3 still
+> precede it). A `fault_web` browser dashboard now drives all three injectors,
+> which accelerates manual scenario exploration.
 
 ### Phase 5 — Advanced / optional
 - [ ] **End-to-end differentiable filter (KalmanNet-style)** as a comparison to
@@ -245,6 +267,13 @@ compounds), not just unseen time windows. Fixed seeds for reproducibility.
 ---
 
 ## 9. Changelog
+- **2026-06-19** — Synced inventory with the implemented system: added clean/noisy
+  **GPS** (sensor, `gps_fault_injector`, `gps_odom` map-frame projection),
+  **global EKFs** (RL clean+noisy in the map frame with GPS), the hand-rolled
+  **`kalmanfilters`** custom EKF (local+global, validated vs robot_localization
+  via `compare_ekf.launch.py`), and the **`fault_web`** browser dashboard. Marked
+  Phase 4's GPS sensor + fault items done (model still pending); noted the full
+  custom EKF (Section 4.2) now exists.
 - **2026-06-12** — Initial plan created. Defined vision, honest novelty
   positioning vs adaptive/robust KF, two-stage architecture with covariance-
   rewriting shim MVP, 6-phase roadmap, evaluation protocol with mandatory

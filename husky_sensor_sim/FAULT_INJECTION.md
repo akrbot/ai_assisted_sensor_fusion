@@ -325,3 +325,39 @@ down-weight or reject the measurement.
 > Tip: for fully reproducible runs, encode the fault in the YAML config
 > (Section 2B) instead of setting it live, so every launch reproduces the same
 > scenario.
+
+---
+
+## 8. Web dashboard (no more raw `ros2 param set`)
+
+For a friendlier way to toggle faults and *see which are active*, run the
+`fault_web` node and open a browser:
+
+```bash
+ros2 launch husky_sensor_sim fault_web.launch.py        # default http://localhost:8080
+ros2 launch husky_sensor_sim fault_web.launch.py port:=9000
+```
+
+It talks to the three injector nodes over the standard parameter services — no
+rosbridge, no extra dependencies — and serves a single self-contained page:
+
+- **Tabs** for Encoders / IMU / GPS; a red dot marks a sensor with active faults.
+- **`failure_mode`** is a radio group (mutually exclusive); the encoder tab omits
+  `intermittent` since the encoder model doesn't support it.
+- **Switches** for booleans (`enabled`, `dead`, `spike_enabled`, …) and number
+  inputs for floats (apply on Enter / blur).
+- **Constraint-aware UI**: continuous distortions grey out with a reason when a
+  hard `failure_mode` (dropout / stuck) or `enabled=off` overrides them, and
+  `intermittent_drop_prob` greys out unless the mode is `intermittent`.
+- A persistent **Active faults** banner lists every non-clean knob across all
+  three sensors.
+- **Reset this sensor** / **Reset ALL** return knobs to their clean defaults.
+
+> The dashboard only reads/writes parameters, so it works against whichever
+> injectors are running; an injector that isn't up shows its tab as *offline*.
+> Caveat: resetting a drift rate to 0 stops further drift but the already
+> accumulated bias clears only when the injector node restarts.
+
+> **Non-technical user?** See [`WEB_DASHBOARD_GUIDE.md`](WEB_DASHBOARD_GUIDE.md)
+> — a plain-language manual for the dashboard that explains, in everyday terms,
+> what each fault simulates and what it does to the robot's position estimate.

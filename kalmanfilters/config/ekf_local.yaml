@@ -1,8 +1,8 @@
 # Hand-rolled local (odom-frame) EKF — fuses wheel odometry + IMU.
 # Config layout mirrors robot_localization so it ports 1:1 to/from ekf.yaml.
 #
-#   /wheel/odom ─┐
-#   /imu/data  ─┴──► ekf_local ──► /odometry/ekf_local  (owns odom->base_footprint)
+#   /wheel/odom_noisy ─┐
+#   /imu/data_noisy   ─┴──► ekf_local ──► /odometry/ekf_local  (owns odom->base_footprint)
 #
 # State / config order (15):
 #   [x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az]
@@ -28,19 +28,32 @@
     # Reject measurements whose NIS exceeds threshold^2. 0.0 disables gating.
     mahalanobis_threshold: 0.0
 
-    odom0: /wheel/odom
-    odom0_config: [false, false, false,
-                   false, false, false,
-                   true,  false, false,
-                   false, false, true,
-                   false, false, false]
+    # Each *_config is a 15-element boolean mask in state order:
+    #   [ x,    y,    z,          <- absolute position
+    #     roll, pitch, yaw,       <- absolute orientation
+    #     vx,   vy,   vz,         <- linear velocity (body frame)
+    #     vroll, vpitch, vyaw,    <- angular velocity
+    #     ax,   ay,   az ]        <- linear acceleration
+    # true = fuse that field from this sensor; false = ignore it.
 
-    imu0: /imu/data
-    imu0_config: [false, false, false,
-                  false, false, true,
-                  false, false, false,
-                  false, false, true,
-                  false, false, false]
+    odom0: /wheel/odom_noisy
+    # Wheel odom: trust only what wheels actually measure — forward speed (vx)
+    # and yaw rate (vyaw). Its absolute x/y/yaw drift, so they're left false to
+    # avoid feeding integrated drift back into the filter.
+    odom0_config: [false, false, false,   # x, y, z          -> ignore (drifts)
+                   false, false, false,   # roll, pitch, yaw -> ignore
+                   true,  false, false,   # vx, vy, vz       -> fuse vx only
+                   false, false, true,    # vroll,vpitch,vyaw-> fuse vyaw only
+                   false, false, false]   # ax, ay, az       -> ignore
+
+    imu0: /imu/data_noisy
+    # IMU: provides absolute yaw (heading) and yaw rate. Roll/pitch left false
+    # in two_d_mode; accelerations off here to keep the local filter clean.
+    imu0_config: [false, false, false,    # x, y, z          -> ignore
+                  false, false, true,     # roll,pitch,yaw   -> fuse yaw only
+                  false, false, false,    # vx, vy, vz       -> ignore
+                  false, false, true,     # vroll,vpitch,vyaw-> fuse vyaw only
+                  false, false, false]    # ax, ay, az       -> ignore
 
     # Q — process (model) noise. Higher => trust the motion model less,
     # i.e. lean more on measurements. Continuous-time; scaled by dt internally.

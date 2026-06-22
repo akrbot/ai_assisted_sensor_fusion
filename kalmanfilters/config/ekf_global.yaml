@@ -1,9 +1,9 @@
 # Hand-rolled global (map-frame) EKF — fuses wheel odometry + IMU + GPS.
 # Config layout mirrors robot_localization.
 #
-#   /wheel/odom        ─┐
-#   /imu/data          ─┼──► ekf_global ──► /odometry/ekf_global (owns map->odom)
-#   /odometry/gps_clean ┘
+#   /wheel/odom_noisy   ─┐
+#   /imu/data_noisy     ─┼──► ekf_global ──► /odometry/ekf_global (owns map->odom)
+#   /odometry/gps_noisy ─┘
 #
 # State / config order (15):
 #   [x, y, z, roll, pitch, yaw, vx, vy, vz, vroll, vpitch, vyaw, ax, ay, az]
@@ -28,27 +28,41 @@
 
     mahalanobis_threshold: 0.0
 
-    odom0: /wheel/odom
-    odom0_config: [false, false, false,
-                   false, false, false,
-                   true,  false, false,
-                   false, false, true,
-                   false, false, false]
+    # Each *_config is a 15-element boolean mask in state order:
+    #   [ x,    y,    z,          <- absolute position
+    #     roll, pitch, yaw,       <- absolute orientation
+    #     vx,   vy,   vz,         <- linear velocity (body frame)
+    #     vroll, vpitch, vyaw,    <- angular velocity
+    #     ax,   ay,   az ]        <- linear acceleration
+    # true = fuse that field from this sensor; false = ignore it.
 
-    imu0: /imu/data
-    imu0_config: [false, false, false,
-                  false, false, true,
-                  false, false, false,
-                  false, false, true,
-                  false, false, false]
+    odom0: /wheel/odom_noisy
+    # Wheel odom: forward speed (vx) and yaw rate (vyaw) only. Absolute x/y/yaw
+    # drift, so they stay false — GPS supplies absolute position globally.
+    odom0_config: [false, false, false,   # x, y, z          -> ignore (drifts)
+                   false, false, false,   # roll, pitch, yaw -> ignore
+                   true,  false, false,   # vx, vy, vz       -> fuse vx only
+                   false, false, true,    # vroll,vpitch,vyaw-> fuse vyaw only
+                   false, false, false]   # ax, ay, az       -> ignore
+
+    imu0: /imu/data_noisy
+    # IMU: absolute yaw (heading) + yaw rate. Anchors orientation so the
+    # GPS x/y fix is interpreted in the right direction.
+    imu0_config: [false, false, false,    # x, y, z          -> ignore
+                  false, false, true,     # roll,pitch,yaw   -> fuse yaw only
+                  false, false, false,    # vx, vy, vz       -> ignore
+                  false, false, true,     # vroll,vpitch,vyaw-> fuse vyaw only
+                  false, false, false]    # ax, ay, az       -> ignore
 
     # GPS — absolute X-Y position in map frame (from gps_odom). Seeds origin.
-    odom1: /odometry/gps_clean
-    odom1_config: [true,  true,  false,
-                   false, false, false,
-                   false, false, false,
-                   false, false, false,
-                   false, false, false]
+    # Only x/y are fused: GPS gives no usable heading/velocity here, so the rest
+    # stay false and come from wheel odom + IMU instead.
+    odom1: /odometry/gps_noisy
+    odom1_config: [true,  true,  false,   # x, y, z          -> fuse x, y
+                   false, false, false,   # roll, pitch, yaw -> ignore
+                   false, false, false,   # vx, vy, vz       -> ignore
+                   false, false, false,   # vroll,vpitch,vyaw-> ignore
+                   false, false, false]   # ax, ay, az       -> ignore
 
     process_noise_covariance: [0.05, 0.0,  0.0,  0.0,  0.0,  0.0,  0.0,    0.0,    0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,
                                0.0,  0.05, 0.0,  0.0,  0.0,  0.0,  0.0,    0.0,    0.0,  0.0,  0.0,  0.0,  0.0,  0.0,  0.0,

@@ -1,293 +1,303 @@
 # Husky Simulation Workspace
 
-ROS 2 simulation stack for the Clearpath Husky UGV. Three packages with clear separation of concerns: robot description, runtime bringup, and localization plotters.
+ROS 2 simulation stack for the Clearpath Husky UGV, built as the testbed for
+**AI-assisted adaptive sensor fusion** (see `PROJECT_PLAN.md`). The robot is
+simulated in Gazebo with controllable sensor faults and ground truth, so we can
+study how localization degrades under sensor failure and benchmark filters
+against each other.
 
----
-
-## Package Overview
+Five packages with clear separation of concerns:
 
 ```
 husky/
-├── husky_description/   # URDF, meshes, Gazebo plugins — no runtime deps
-├── husky_bringup/       # Launch files, EKF config, world file
-├── husky_plotter/       # Real-time localization visualisation tools
-└── husky_sensor_sim/    # Sensor fault injection — noisy wheel odometry & IMU
+├── husky_description/   # URDF, meshes, Gazebo plugins (wheel odom, IMU, GPS)
+├── husky_bringup/       # Launch files, EKF configs, world file
+├── husky_sensor_sim/    # Sensor fault injection (encoders, IMU, GPS) + web dashboard
+├── kalmanfilters/       # Hand-rolled EKF (local + global) — own-the-filter baseline
+└── husky_plotter/       # Real-time localization visualisation tools
 ```
+
+| Package | One-line role | Deep-dive doc |
+|---|---|---|
+| `husky_description` | Physical robot + Gazebo sensor plugins | — |
+| `husky_bringup` | Brings up the full system | — |
+| `husky_sensor_sim` | Injects sensor faults at runtime | `husky_sensor_sim/FAULT_INJECTION.md` |
+| `kalmanfilters` | Custom EKF whose **R** we can make adaptive | `kalmanfilters/README.md` |
+| `husky_plotter` | Live path + error plots vs ground truth | — |
+
+---
+
+## Quick start
+
+```bash
+# Build
+cd ~/bot_ws
+colcon build && source install/setup.bash
+
+# Full sim with the robot_localization EKF stack (default)
+ros2 launch husky_bringup sim.launch.py
+
+# Drive it (separate terminal)
+ros2 run teleop_twist_keyboard teleop_twist_keyboard
+
+# Inject faults from a browser (separate terminal)
+ros2 launch husky_sensor_sim fault_web.launch.py   # http://localhost:8080
+
+# Watch it (separate terminal)
+ros2 launch husky_plotter path_plot.launch.py
+ros2 launch husky_plotter error_plot.launch.py
+```
+
+To run the **custom** EKF stack instead of `robot_localization`, or to run both
+side by side, see [Localization stacks](#localization-stacks-bringup-launch-files).
+
+---
+
+## Sensor & topic map
+
+The sim publishes a clean and a faulted version of every sensor stream. Fault
+injectors sit between the Gazebo sensors and the filters.
+
+```
+Gazebo diff-drive ──► /wheel/odom ──────────────────────────────► EKF (clean)
+   /joint_states ──► noisy_wheel_odom ──► /wheel/odom_noisy ─────► EKF (noisy)
+
+Gazebo IMU ──► /imu/data ───────────────────────────────────────► EKF (clean)
+        /imu/data ──► imu_fault_injector ──► /imu/data_noisy ────► EKF (noisy)
+
+Gazebo GPS ──► /gps/fix ──► gps_odom_clean ──► /odometry/gps_clean ► global EKF (clean)
+        /gps/fix ──► gps_fault_injector ──► /gps/fix_noisy
+                                  └► gps_odom_noisy ──► /odometry/gps_noisy ► global EKF (noisy)
+
+Gazebo state plugin ──► /gazebo/model_states   (ground truth — label source)
+```
+
+| Topic | Type | Publisher |
+|---|---|---|
+| `/cmd_vel` | `geometry_msgs/Twist` | user / teleop |
+| `/wheel/odom` | `nav_msgs/Odometry` | Gazebo diff-drive plugin |
+| `/wheel/odom_noisy` | `nav_msgs/Odometry` | `noisy_wheel_odom` |
+| `/imu/data` | `sensor_msgs/Imu` | Gazebo IMU plugin |
+| `/imu/data_noisy` | `sensor_msgs/Imu` | `imu_fault_injector` |
+| `/gps/fix` | `sensor_msgs/NavSatFix` | Gazebo GPS plugin |
+| `/gps/fix_noisy` | `sensor_msgs/NavSatFix` | `gps_fault_injector` |
+| `/odometry/gps_clean` / `/odometry/gps_noisy` | `nav_msgs/Odometry` | `gps_odom` (×2) |
+| `/odometry/ekf_clean` / `/odometry/ekf_noisy` | `nav_msgs/Odometry` | RL local EKF (clean/noisy) |
+| `/odometry/ekf_global_clean` / `/odometry/ekf_global_noisy` | `nav_msgs/Odometry` | RL global EKF (clean/noisy) |
+| `/odometry/ekf_local` / `/odometry/ekf_global` | `nav_msgs/Odometry` | custom `kalmanfilters` EKF |
+| `/gazebo/model_states` | `gazebo_msgs/ModelStates` | `gazebo_ros_state` (ground truth) |
 
 ---
 
 ## husky_description
 
-**What it does:** Defines the physical robot — geometry, kinematics, sensors, and Gazebo simulation plugins. Nothing runtime lives here; any package that needs the URDF can depend on this without pulling in the full stack.
+Defines the physical robot — geometry, kinematics, sensors, and Gazebo plugins.
+No runtime nodes live here.
 
 ### Key files
 
 | File | Purpose |
 |---|---|
-| `urdf/husky.urdf.xacro` | Root URDF. Assembles base, wheels, decorations, IMU, and Gazebo plugins |
+| `urdf/husky.urdf.xacro` | Root URDF. Assembles base, wheels, decorations, IMU, GPS, plugins |
 | `urdf/wheel.urdf.xacro` | Wheel link + joint macro (`husky_wheel`) |
-| `urdf/decorations.urdf.xacro` | Top plate, bumpers, user rail visual links |
-| `urdf/gazebo.control.xacro` | Diff-drive Gazebo plugin — reads `/cmd_vel`, publishes `/wheel/odom` |
-| `urdf/imu.xacro` | IMU link fixed to `base_link` + Gazebo IMU sensor plugin |
-| `urdf/accessories/` | Optional sensor mounts (LiDAR, RealSense, Hokuyo, sensor arch) |
+| `urdf/decorations.urdf.xacro` | Top plate, bumpers, user rail visuals |
+| `urdf/gazebo.control.xacro` | Diff-drive plugin — reads `/cmd_vel`, publishes `/wheel/odom` |
+| `urdf/imu.xacro` | IMU link + Gazebo IMU sensor → `/imu/data` |
+| `urdf/gps.xacro` | GPS link + Gazebo GPS sensor → `/gps/fix` |
+| `urdf/accessories/` | Optional sensor mounts (LiDAR, RealSense, Hokuyo, arch) |
 | `launch/rsp.launch.py` | Starts `robot_state_publisher` + `joint_state_publisher` |
-| `launch/launch_sim.launch.py` | Minimal sim: RSP + Gazebo + spawn (no EKF — useful for URDF debugging) |
+| `launch/launch_sim.launch.py` | Minimal sim: RSP + Gazebo + spawn (no EKF) |
 
 ### Robot dimensions
 
-| Property | Value |
-|---|---|
-| Wheelbase | 0.512 m |
-| Track width | 0.555 m |
-| Wheel radius | 0.1651 m |
-| Wheel width | 0.1143 m |
-| Robot mass | 46.034 kg |
+| Property | Value | | Property | Value |
+|---|---|---|---|---|
+| Wheelbase | 0.512 m | | Wheel width | 0.1143 m |
+| Track width | 0.555 m | | Robot mass | 46.034 kg |
+| Wheel radius | 0.1651 m | | | |
 
-### Gazebo plugins loaded
+### Gazebo sensor plugins
 
-**`libgazebo_ros_diff_drive.so`** (`gazebo.control.xacro`)
-- Reads: `/cmd_vel` (`geometry_msgs/Twist`)
-- Publishes: `/wheel/odom` (`nav_msgs/Odometry`) — raw wheel encoder odometry
-- Does NOT publish the `odom → base_footprint` TF (the EKF does that)
-- Update rate: 500 Hz
-- Max torque: 200 Nm, max wheel acceleration: 10 rad/s²
-
-**`libgazebo_ros_imu_sensor.so`** (`imu.xacro`)
-- Publishes: `/imu/data` (`sensor_msgs/Imu`) at 100 Hz
-- Mounted at `base_link` origin + 0.1 m in Z
-- Angular velocity noise: σ = 1e-3 rad/s, bias = 1e-5 rad/s
-- Linear acceleration noise: σ = 1e-2 m/s², bias = 0.01 m/s²
-- Orientation covariance: 0.0017 rad² (set explicitly so `robot_localization` weights it correctly)
+| Plugin | Publishes | Notes |
+|---|---|---|
+| `libgazebo_ros_diff_drive.so` | `/wheel/odom` (500 Hz) | Reads `/cmd_vel`; does **not** publish `odom→base_footprint` TF (the EKF does) |
+| `libgazebo_ros_imu_sensor.so` | `/imu/data` (100 Hz) | Gyro σ=1e-3, accel σ=1e-2; orientation cov set explicitly |
+| `libgazebo_ros_gps_sensor.so` | `/gps/fix` (10 Hz) | RTK-grade (≈0.1 m). World datum is ENU; see `husky_sensor_sim/GPS_ODOM_FRAME.md` for the 180° frame note |
 
 ---
 
 ## husky_bringup
 
-**What it does:** Runtime assembly point. Owns all launch files that bring up the full system, the EKF configuration, and the Gazebo world file. When you add Nav2 or other runtime components, their configs go here too.
+Runtime assembly point: launch files, EKF configs, and the Gazebo world.
 
-### Key files
+### Localization stacks (bringup launch files)
 
-| File | Purpose |
-|---|---|
-| `launch/sim.launch.py` | **Main launch file** — full simulation stack |
-| `config/ekf.yaml` | `robot_localization` EKF parameters |
-| `worlds/empty.world` | Gazebo world with ground plane + sun + `gazebo_ros_state` plugin |
-
-### sim.launch.py — what it starts
-
-| Node | Package | Role |
+| Launch file | Localization stack | TF owner |
 |---|---|---|
-| `robot_state_publisher` | `robot_state_publisher` | Publishes URDF to `/robot_description`, broadcasts static TFs |
-| `joint_state_publisher` | `joint_state_publisher` | Publishes wheel joint states |
-| `gzserver` / `gzclient` | `gazebo_ros` | Physics sim + GUI, loads `empty.world` |
-| `spawn_entity.py` | `gazebo_ros` | Spawns husky model from `/robot_description` |
-| `ekf_node` | `robot_localization` | Fuses `/wheel/odom` + `/imu/data` → `/odometry/local` |
-| `noisy_wheel_odom` | `husky_sensor_sim` | Custom 4-wheel odometry with per-encoder fault injection → `/wheel/odom_noisy` |
+| `sim.launch.py` | **robot_localization** (4 EKFs: local+global × clean+noisy) | `ekf_clean` (odom→base), `ekf_global` (map→odom) |
+| `sim_custom_ekf.launch.py` | **custom `kalmanfilters` only** (RL disabled) | `ekf_local` + `ekf_global` (custom) |
+| `compare_ekf.launch.py` | **both**, side by side | RL clean owns TF; everything else `publish_tf:=false` |
 
-### EKF configuration (`config/ekf.yaml`)
+```bash
+ros2 launch husky_bringup sim.launch.py                        # RL stack (default)
+ros2 launch husky_bringup sim.launch.py use_robot_localization:=false  # free TF for another stack
+ros2 launch husky_bringup sim_custom_ekf.launch.py [plot:=true]        # custom EKF only
+ros2 launch husky_bringup compare_ekf.launch.py [plot:=true]          # RL + custom together
+```
 
-**Filter:** `ekf_filter_node_local` — operates in the `odom` frame (local odometry, no map).
+`sim.launch.py` always starts Gazebo + the Husky + all three fault injectors +
+the two `gps_odom` projectors. The robot_localization EKFs are conditional on
+`use_robot_localization`. `plot:=true` (on the custom/compare launches) also
+brings up the path + error plotters.
 
-**Sensor fusion:**
+### What `sim.launch.py` starts
 
-| Sensor | Topic | What is fused |
+| Node(s) | Package | Role |
 |---|---|---|
-| Wheel odometry | `/wheel/odom` | Forward velocity (`vx`), yaw rate (`vyaw`) |
-| IMU | `/imu/data` | Yaw orientation, yaw rate |
+| `robot_state_publisher`, `joint_state_publisher` | `robot_state_publisher` / `joint_state_publisher` | URDF → `/robot_description` + TF, joint states |
+| `gzserver` / `gzclient` + `spawn_entity.py` | `gazebo_ros` | Physics + GUI (loads `empty.world`), spawn Husky |
+| `ekf_clean`, `ekf_noisy` | `robot_localization` | Local EKFs (odom frame) — clean / noisy inputs |
+| `ekf_global`, `ekf_global_noisy` | `robot_localization` | Global EKFs (map frame, + GPS) — clean / noisy |
+| `noisy_wheel_odom`, `imu_fault_injector`, `gps_fault_injector` | `husky_sensor_sim` | Fault injectors (all OFF by default) |
+| `gps_odom_clean`, `gps_odom_noisy` | `husky_sensor_sim` | Project `/gps/fix*` → map-frame XY odometry |
 
-**What is NOT fused and why:**
+### EKF configs
 
-| Signal | Reason excluded |
-|---|---|
-| IMU linear acceleration | Double-integration of accelerometer noise causes position drift on a stationary robot |
-| IMU roll / pitch | Irrelevant for a 2D ground robot (`two_d_mode: true`) |
-| Wheel vy (lateral velocity) | Diff-drive physically cannot move sideways |
+| File | Filter | Inputs | Frame |
+|---|---|---|---|
+| `config/ekf.yaml` | `ekf_clean` | `/wheel/odom`, `/imu/data` | odom |
+| `config/ekf_noisy.yaml` | `ekf_noisy` | `/wheel/odom_noisy`, `/imu/data_noisy` | odom |
+| `config/ekf_global.yaml` | `ekf_global` | clean wheel + IMU + `/odometry/gps_clean` | map |
+| `config/ekf_global_noisy.yaml` | `ekf_global_noisy` | noisy wheel + IMU + `/odometry/gps_noisy` | map |
 
-**Output:**
-- Topic: `/odometry/local` (`nav_msgs/Odometry`)
-- TF: `odom → base_footprint` (published by EKF, NOT by the diff-drive plugin)
-- Frequency: 50 Hz
-
-**Key parameters:**
-
-| Parameter | Value | Meaning |
-|---|---|---|
-| `two_d_mode` | `true` | Ignores Z, roll, pitch — correct for ground robots |
-| `sensor_timeout` | 0.1 s | Declares sensor lost if no message in 100 ms |
-| `imu0_remove_gravitational_acceleration` | `true` | Subtracts 9.81 m/s² from Z accel |
-| `imu0_pose_rejection_threshold` | 2.0 | Rejects IMU orientation if Mahalanobis distance > 2σ |
-| `imu0_twist_rejection_threshold` | 1.0 | Rejects IMU rate if Mahalanobis distance > 1σ |
+The **local** EKFs fuse wheel forward velocity (`vx`) + yaw rate (`vyaw`) and IMU
+yaw + yaw rate; the **global** EKFs add absolute X-Y from GPS to bound drift.
+IMU linear acceleration, IMU roll/pitch, and wheel lateral velocity are excluded
+(`two_d_mode: true`). Output 50 Hz.
 
 ### TF tree
 
 ```
 map
- └── odom                   ← published by EKF (ekf_filter_node_local)
-      └── base_footprint     ← published by EKF
-           └── base_link     ← from URDF (fixed joint)
+ └── odom                   ← global EKF (ekf_global / custom ekf_global)
+      └── base_footprint     ← local EKF  (ekf_clean  / custom ekf_local)
+           └── base_link     ← URDF (fixed joint)
                 ├── imu_link
-                ├── front_left_wheel
-                ├── front_right_wheel
-                ├── rear_left_wheel
-                └── rear_right_wheel
+                ├── gps_link
+                └── {front,rear}_{left,right}_wheel
 ```
 
-### Topic summary
+### World
 
-| Topic | Type | Publisher | Subscriber |
-|---|---|---|---|
-| `/cmd_vel` | `geometry_msgs/Twist` | user / teleop | `diff_drive` plugin |
-| `/wheel/odom` | `nav_msgs/Odometry` | `diff_drive` plugin | `ekf_node`, plotters |
-| `/wheel/odom_noisy` | `nav_msgs/Odometry` | `noisy_wheel_odom` | plotters |
-| `/imu/data` | `sensor_msgs/Imu` | `imu_plugin` | `ekf_node` |
-| `/odometry/local` | `nav_msgs/Odometry` | `ekf_node` | plotters / nav |
-| `/gazebo/model_states` | `gazebo_msgs/ModelStates` | `gazebo_ros_state` | plotters (ground truth) |
-| `/robot_description` | `std_msgs/String` | `robot_state_publisher` | Gazebo spawner |
+`worlds/empty.world` — ground plane + sun + `gazebo_ros_state` plugin (for
+`/gazebo/model_states`) + ENU `spherical_coordinates` (the GPS datum).
 
 ---
 
 ## husky_sensor_sim
 
-**What it does:** Injects configurable faults into sensor readings to simulate real-world conditions — encoder noise, calibration drift, wiring faults, and complete encoder failures. Lets you study how each failure mode degrades position estimation, individually or in combination.
+Injects configurable, **runtime-changeable** faults into all three sensor streams
+to simulate real-world degradation — encoder noise/bias/scale/spikes/dropout/
+stuck, IMU per-axis and global faults, and GPS noise/bias/drift/multipath/jumps.
+The decisive asset for the AI project: we control faults *and* have ground truth,
+so we can auto-generate a labelled dataset.
 
-All fault parameters are **live-changeable at runtime** via `ros2 param set` — no node restart required.
-
-### Key files
-
-| File | Purpose |
-|---|---|
-| `husky_sensor_sim/encoder_model.py` | `EncoderFaultModel` — stateful per-encoder fault model |
-| `husky_sensor_sim/noisy_wheel_odom.py` | ROS 2 node: reads `/joint_states`, applies faults, publishes `/wheel/odom_noisy` |
-| `config/encoder_faults.yaml` | Default parameters (all faults OFF — clean passthrough) |
-| `launch/noisy_odom.launch.py` | Standalone launch (the main `sim.launch.py` also starts this automatically) |
-
-### How it works
-
-The node bypasses the Gazebo diff-drive plugin and reads raw joint velocities from `/joint_states` for all four wheels. It applies an independent fault model to each encoder, then derives odometry using 4-wheel differential-drive kinematics with Runge-Kutta 2nd-order integration.
-
-```
-/joint_states ──► [fault model FL] ──┐
-                  [fault model FR] ──┤
-                  [fault model RL] ──┤──► kinematics ──► /wheel/odom_noisy
-                  [fault model RR] ──┘
-```
-
-The published `twist.covariance` is computed by propagating each encoder's noise sigma through the kinematics — so when an encoder is failed the covariance spikes, and the EKF automatically down-weights the measurement.
-
-### Fault types
-
-Each of the four encoders (`front_left`, `front_right`, `rear_left`, `rear_right`) has its own independent set of fault parameters:
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `<enc>.enabled` | bool | `true` | `false` = immediate dropout (quickest kill switch) |
-| `<enc>.failure_mode` | string | `"none"` | `none` \| `dropout` \| `stuck` |
-| `<enc>.noise_sigma` | double | `0.0` | Gaussian noise std-dev (rad/s) — normal sensor noise, temperature effects |
-| `<enc>.bias` | double | `0.0` | Constant additive offset (rad/s) — miscalibration, worn gear |
-| `<enc>.scale` | double | `1.0` | Multiplicative gain error — wrong wheel radius assumption, slippage |
-| `<enc>.spike_enabled` | bool | `false` | Enable random transient spikes |
-| `<enc>.spike_magnitude` | double | `5.0` | Spike amplitude (rad/s) — EMI, loose connector |
-| `<enc>.spike_probability` | double | `0.05` | Probability of spike per update `[0, 1]` |
-
-**Failure modes:**
-
-| Mode | Behaviour | Real-world analogue |
+| Node | In → Out | Config |
 |---|---|---|
-| `none` | Continuous faults (noise/bias/scale/spikes) apply | Normal degraded operation |
-| `dropout` | Encoder returns 0 at all times | Broken wire, total encoder death |
-| `stuck` | Freezes at the reading it had when the mode was set | Seized bearing, firmware hang |
+| `noisy_wheel_odom` | `/joint_states` → `/wheel/odom_noisy` | `config/encoder_faults.yaml` |
+| `imu_fault_injector` | `/imu/data` → `/imu/data_noisy` | `config/imu_faults.yaml` |
+| `gps_fault_injector` | `/gps/fix` → `/gps/fix_noisy` | `config/gps_faults.yaml` |
+| `gps_odom` (×2) | `/gps/fix{,_noisy}` → `/odometry/gps_{clean,noisy}` | launch params |
+| `fault_web` | parameter services of the above | — (serves a web UI) |
 
-### Runtime fault injection examples
+All injectors start with **all faults OFF** (clean pass-through). Faults are
+toggled live via `ros2 param set` or the web dashboard — no restart needed.
+
+### Web dashboard (recommended)
 
 ```bash
-# Kill the rear-left encoder (broken wire)
-ros2 param set /noisy_wheel_odom rear_left.failure_mode dropout
-
-# Freeze front-left at its current reading (seized encoder)
-ros2 param set /noisy_wheel_odom front_left.failure_mode stuck
-
-# Add Gaussian noise to both right-side wheels (e.g. dirty bearings)
-ros2 param set /noisy_wheel_odom front_right.noise_sigma 0.3
-ros2 param set /noisy_wheel_odom rear_right.noise_sigma 0.3
-
-# Simulate 5% wheel radius miscalibration on front-left
-ros2 param set /noisy_wheel_odom front_left.scale 1.05
-
-# Enable random spikes on rear-right (loose connector)
-ros2 param set /noisy_wheel_odom rear_right.spike_enabled true
-ros2 param set /noisy_wheel_odom rear_right.spike_magnitude 8.0
-
-# Restore a killed encoder
-ros2 param set /noisy_wheel_odom rear_left.failure_mode none
-
-# Check the current fault state of all encoders
-ros2 param dump /noisy_wheel_odom
+ros2 launch husky_sensor_sim fault_web.launch.py        # http://localhost:8080
+ros2 launch husky_sensor_sim fault_web.launch.py port:=9000
 ```
 
-### What each failure looks like in odometry
+A self-contained page (no rosbridge, no extra deps) with tabs for
+Encoders / IMU / GPS, switches and number inputs for every knob, a red dot on
+sensors with active faults, constraint-aware greying-out (a continuous distortion
+greys out when a hard `dropout`/`stuck` overrides it), an **Active faults**
+banner, and per-sensor / global **Reset** buttons.
 
-| Failure | Effect on position estimate |
-|---|---|
-| One encoder dropout | Robot appears to turn — that side's average drops to 50% of true speed |
-| Opposite encoders dropout | Robot appears to spin in place |
-| Bias on one side | Constant curvature even during straight-line motion |
-| Scale error | Odometry and reality diverge proportionally to distance travelled |
-| Spikes | Sudden position jumps; high covariance notified to EKF |
-| Stuck encoder | Odometry velocity estimate drifts as soon as the actual wheel speed changes |
+### Command-line fault injection
+
+```bash
+# Encoder: total wire-break on rear-left
+ros2 param set /noisy_wheel_odom rear_left.failure_mode dropout
+
+# IMU: 1 deg/s constant gyro-Z bias (heading drift)
+ros2 param set /imu_fault_injector gyro_z.bias 0.01745
+
+# GPS: urban-canyon multipath
+ros2 param set /gps_fault_injector horizontal.spike_enabled true
+ros2 param set /gps_fault_injector horizontal.spike_magnitude 15.0
+
+# Restore
+ros2 param set /noisy_wheel_odom rear_left.failure_mode none
+```
+
+For a plain-language, non-technical walkthrough of the dashboard (what each fault
+simulates and what it does to the robot), see
+**`husky_sensor_sim/WEB_DASHBOARD_GUIDE.md`**. The full fault catalogue (every
+parameter, failure mode, and real-world analogue) is in
+**`husky_sensor_sim/FAULT_INJECTION.md`**, and the GPS frame-alignment note is in
+**`husky_sensor_sim/GPS_ODOM_FRAME.md`**.
+
+---
+
+## kalmanfilters
+
+A from-scratch, transparent reimplementation of `robot_localization`'s 15-state
+EKF (`ekf_local` in the odom frame, `ekf_global` in the map frame). Same state
+vector, config layout, and topics as the stock filter, so it's a drop-in
+baseline — but we own the measurement-noise model **R**, which is the knob the AI
+project makes adaptive.
+
+```bash
+ros2 launch kalmanfilters ekf.launch.py                  # both filters
+ros2 launch kalmanfilters ekf.launch.py use_global:=false # local only
+```
+
+Inside the full sim, use `sim_custom_ekf.launch.py` (custom only) or
+`compare_ekf.launch.py` (against robot_localization). Full design, config, and
+test docs in **`kalmanfilters/README.md`**.
 
 ---
 
 ## husky_plotter
 
-**What it does:** Real-time localization visualisation. Two independent PyQtGraph windows comparing wheel odometry and EKF output against Gazebo ground truth. Run alongside the simulation — they subscribe to live topics and need no extra setup.
+Real-time localization visualisation — two independent PyQtGraph windows
+comparing any selectable set of estimate sources against Gazebo ground truth.
 
-### Nodes
+| Node | Shows |
+|---|---|
+| `realtime_path_plotter` | Top-down XY path of every selected source vs GT |
+| `realtime_error_plotter` | Position (m) + heading (°) error vs GT over a 20 s rolling window, with windowed RMSE |
 
-#### `realtime_path_plotter`
+Both take a `sources` list parameter so you can isolate signals (e.g. just GPS
+odom vs GT while debugging frame alignment). Source keys:
 
-Top-down XY position plot showing where the robot has been according to four sources simultaneously.
+```
+wheel_clean  wheel_noisy        gps_clean   gps_noisy
+ekf_lclean   ekf_lnoisy         ekf_gclean  ekf_gnoisy      (robot_localization)
+ekf_lcustom  ekf_gcustom        (kalmanfilters)             ['all'] = everything
+```
 
-| Source | Topic | Colour | Style |
-|---|---|---|---|
-| Ground truth (Gazebo) | `/gazebo/model_states` | Blue | Solid, 12px dot |
-| Wheel odometry (clean) | `/wheel/odom` | Orange | Dotted line |
-| EKF local | `/odometry/local` | Green | Dashed line |
-| Wheel odometry (noisy) | `/wheel/odom_noisy` | Red | Dotted line |
+Ground truth is always drawn. Defaults and per-source topic overrides live in
+`config/path_plot.yaml` and `config/error_plot.yaml` — edit those instead of
+passing command-line args.
 
-Parameters:
-
-| Parameter | Default | Description |
-|---|---|---|
-| `robot_name` | `husky` | Model name in `/gazebo/model_states` |
-| `noisy_odom_topic` | `/wheel/odom_noisy` | Topic for the noisy odometry source |
-| `size` | `20.0` | Plot side length in metres (centred on origin) |
-| `rate` | `30.0` | Refresh rate in Hz |
-
-#### `realtime_error_plotter`
-
-Two time-series subplots showing localization error of each source against ground truth, over a fixed **20-second rolling window**.
-
-**Position error subplot** — Euclidean distance (m) of each source from GT:
-- Orange line: clean wheel odometry instantaneous error
-- Red line: noisy wheel odometry instantaneous error
-- Green line: EKF local instantaneous error
-- Dashed lines: RMSE over the visible window for each source
-
-**Heading error subplot** — yaw difference (°) from GT:
-- Orange line: clean wheel odometry yaw error
-- Red line: noisy wheel odometry yaw error
-- Green line: EKF local yaw error
-- Dashed ±bands: RMSE envelope for each source
-
-The RMSE is computed over the **visible 20-second window only**, so it reflects current filter performance rather than the entire session history. The title bar shows live RMSE for all three sources.
-
-Parameters:
-
-| Parameter | Default | Description |
-|---|---|---|
-| `robot_name` | `husky` | Model name in `/gazebo/model_states` |
-| `noisy_odom_topic` | `/wheel/odom_noisy` | Topic for the noisy odometry source |
-| `rate` | `30.0` | Refresh rate in Hz |
+```bash
+ros2 launch husky_plotter path_plot.launch.py
+ros2 launch husky_plotter error_plot.launch.py
+```
 
 ---
 
@@ -295,92 +305,15 @@ Parameters:
 
 ```bash
 cd ~/bot_ws
-colcon build --packages-select husky_description husky_bringup husky_plotter husky_sensor_sim
-source install/setup.bash
-```
-
-Or build everything at once:
-
-```bash
 colcon build && source install/setup.bash
 ```
 
----
-
-## How to run
-
-### 1. Start the full simulation
+Or select packages:
 
 ```bash
-ros2 launch husky_bringup sim.launch.py
+colcon build --packages-select husky_description husky_bringup husky_plotter \
+    husky_sensor_sim kalmanfilters
 ```
-
-This starts Gazebo, spawns the Husky, and brings up the local EKF. The robot will sit still until you send commands on `/cmd_vel`.
-
-### 2. Drive the robot (keyboard teleop)
-
-In a new terminal:
-
-```bash
-ros2 run teleop_twist_keyboard teleop_twist_keyboard
-```
-
-### 3. View live localization paths
-
-In a new terminal:
-
-```bash
-ros2 launch husky_plotter path_plot.launch.py
-```
-
-Optional arguments:
-
-```bash
-ros2 launch husky_plotter path_plot.launch.py size:=40.0 rate:=60.0
-```
-
-### 4. View live localization errors
-
-In a new terminal:
-
-```bash
-ros2 launch husky_plotter error_plot.launch.py
-```
-
-### 5. Inject encoder faults (fault simulation)
-
-The `noisy_wheel_odom` node starts automatically with the simulation. By default all faults are off, so `/wheel/odom_noisy` will closely track `/wheel/odom`. Use `ros2 param set` to inject faults at any time:
-
-```bash
-# Kill rear-left encoder — observe the red trace in the plotter curve away from GT
-ros2 param set /noisy_wheel_odom rear_left.failure_mode dropout
-
-# Add noise to both right-side encoders
-ros2 param set /noisy_wheel_odom front_right.noise_sigma 0.3
-ros2 param set /noisy_wheel_odom rear_right.noise_sigma 0.3
-
-# Restore everything
-ros2 param set /noisy_wheel_odom rear_left.failure_mode none
-ros2 param set /noisy_wheel_odom front_right.noise_sigma 0.0
-ros2 param set /noisy_wheel_odom rear_right.noise_sigma 0.0
-
-# Inspect current fault state
-ros2 param dump /noisy_wheel_odom
-```
-
-The path and error plotters show the impact in real time (red = noisy odom). The error plotter title bar shows RMSE for clean odom, noisy odom, and EKF simultaneously.
-
----
-
-## Minimal sim (URDF debugging only)
-
-If you only want to check the URDF in Gazebo without the EKF:
-
-```bash
-ros2 launch husky_description launch_sim.launch.py
-```
-
-Note: without `husky_bringup`'s world file, `/gazebo/model_states` will not be published and the plotters will have no ground truth.
 
 ---
 
@@ -388,10 +321,21 @@ Note: without `husky_bringup`'s world file, `/gazebo/model_states` will not be p
 
 | Package | Used by |
 |---|---|
-| `robot_state_publisher` | `husky_description` |
-| `joint_state_publisher` | `husky_description` |
-| `gazebo_ros` | `husky_bringup` |
-| `robot_localization` | `husky_bringup` |
-| `rclpy`, `nav_msgs`, `gazebo_msgs` | `husky_plotter` |
-| `python3-pyqtgraph` | `husky_plotter` |
+| `robot_state_publisher`, `joint_state_publisher` | `husky_description` |
+| `gazebo_ros`, `robot_localization` | `husky_bringup` |
 | `rclpy`, `sensor_msgs`, `nav_msgs`, `rcl_interfaces` | `husky_sensor_sim` |
+| `rclpy`, `numpy` | `kalmanfilters` |
+| `rclpy`, `nav_msgs`, `gazebo_msgs`, `python3-pyqtgraph` | `husky_plotter` |
+
+---
+
+## Minimal sim (URDF debugging only)
+
+```bash
+ros2 launch husky_description launch_sim.launch.py
+```
+
+Without `husky_bringup`'s world file, `/gazebo/model_states` is not published, so
+the plotters have no ground truth.
+</content>
+</invoke>

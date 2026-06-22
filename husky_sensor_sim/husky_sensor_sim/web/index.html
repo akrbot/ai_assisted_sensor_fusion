@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Husky Fault Dashboard</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1d2129; --panel2: #232834; --line: #2e3543;
+    --fg: #e6e9ef; --muted: #8b93a3; --accent: #4da3ff; --fault: #ff5d5d;
+    --fault-bg: #3a1d1d; --ok: #4ec07a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg);
+         color: var(--fg); }
+  header { position: sticky; top: 0; z-index: 5; background: var(--panel);
+           border-bottom: 1px solid var(--line); padding: 10px 16px; }
+  .titlebar { display: flex; align-items: center; gap: 16px; }
+  .titlebar h1 { font-size: 16px; margin: 0; }
+  .grow { flex: 1; }
+  button { font: inherit; color: var(--fg); background: var(--panel2);
+           border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px;
+           cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.reset { border-color: #5a2b2b; }
+  .tabs { display: flex; gap: 6px; margin-top: 10px; }
+  .tab { padding: 6px 14px; border-radius: 6px 6px 0 0; cursor: pointer;
+         border: 1px solid var(--line); border-bottom: none; color: var(--muted);
+         background: var(--panel2); }
+  .tab.active { color: var(--fg); background: var(--bg); }
+  .tab .dot { color: var(--fault); }
+  #active { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px;
+            align-items: center; min-height: 22px; }
+  #active .lead { color: var(--muted); }
+  .chip { background: var(--fault-bg); color: #ffb4b4; border: 1px solid #5a2b2b;
+          border-radius: 12px; padding: 2px 10px; font-size: 12px; }
+  .chip.none { background: transparent; border-color: var(--line);
+               color: var(--ok); }
+  main { padding: 16px; }
+  .offline { color: var(--fault); padding: 24px; text-align: center; }
+  .sections { display: grid; gap: 14px;
+              grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+  .section { background: var(--panel); border: 1px solid var(--line);
+             border-radius: 8px; padding: 12px 14px; }
+  .section.has-fault { border-color: #5a2b2b; }
+  .section h3 { margin: 0 0 10px; font-size: 13px; letter-spacing: .04em;
+                text-transform: uppercase; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0;
+         min-height: 28px; }
+  .row label { flex: 1; color: var(--fg); }
+  .row.fault > label { color: var(--fault); font-weight: 600; }
+  .row.disabled { opacity: .45; }
+  .reason { color: var(--muted); font-size: 11px; font-style: italic; }
+  input[type=number] { width: 92px; background: var(--bg); color: var(--fg);
+         border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; }
+  .modes { display: flex; gap: 4px; flex-wrap: wrap; }
+  .modes button { padding: 3px 9px; font-size: 12px; }
+  .modes button.sel { background: var(--accent); border-color: var(--accent);
+         color: #06121f; font-weight: 600; }
+  .modes button.sel.warn { background: var(--fault); border-color: var(--fault);
+         color: #1a0808; }
+  /* .row label sets flex:1 on the text label; the switch is also a <label>,
+     so pin its width here with a higher-specificity selector or it stretches
+     out and looks like a slider. */
+  .row label.switch { position: relative; width: 40px; height: 22px;
+            flex: 0 0 40px; }
+  .sliderwrap { display: flex; align-items: center; gap: 10px; }
+  .sliderwrap input[type=range] { width: 130px; accent-color: var(--accent); }
+  .sliderwrap.warn input[type=range] { accent-color: var(--fault); }
+  .sval { width: 58px; text-align: right; color: var(--muted);
+          font-variant-numeric: tabular-nums; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: var(--panel2);
+            border: 1px solid var(--line); border-radius: 22px; transition: .15s; }
+  .slider:before { content: ""; position: absolute; height: 16px; width: 16px;
+            left: 2px; top: 2px; background: var(--muted); border-radius: 50%;
+            transition: .15s; }
+  .switch input:checked + .slider { background: var(--accent); }
+  .switch input:checked + .slider:before { transform: translateX(18px);
+            background: #06121f; }
+  .switch.warn input:checked + .slider { background: var(--fault); }
+  footer { color: var(--muted); padding: 0 16px 20px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="titlebar">
+    <h1>🛰️ Husky Fault Dashboard</h1>
+    <span id="conn" class="reason"></span>
+    <span class="grow"></span>
+    <button class="reset" onclick="resetNode()">Reset this sensor</button>
+    <button class="reset" onclick="resetAll()">Reset ALL</button>
+  </div>
+  <div class="tabs" id="tabs"></div>
+  <div id="active"><span class="lead">Active faults:</span></div>
+</header>
+<main><div id="body"></div></main>
+<footer>
+  Continuous distortions (noise / bias / scale / drift / spike) stack freely, but
+  a hard <code>failure_mode</code> (dropout / stuck) or <code>enabled=off</code>
+  overrides them. Note: zeroing a drift rate stops further drift but the already
+  accumulated offset clears only on injector restart.
+</footer>
+
+<script>
+let SCHEMA = null;
+let STATE = {};
+let activeTab = null;
+let dragging = false;   // true while a slider is being dragged; pauses re-render
+
+async function boot() {
+  SCHEMA = await (await fetch('api/schema')).json();
+  activeTab = Object.keys(SCHEMA)[0];
+  buildTabs();
+  await poll();
+  setInterval(poll, 1000);
+}
+
+function buildTabs() {
+  const tabs = document.getElementById('tabs');
+  tabs.innerHTML = '';
+  for (const key of Object.keys(SCHEMA)) {
+    const el = document.createElement('div');
+    el.className = 'tab' + (key === activeTab ? ' active' : '');
+    el.id = 'tab-' + key;
+    el.onclick = () => { activeTab = key; buildTabs(); render(); };
+    el.innerHTML = SCHEMA[key].title + ' <span class="dot" id="tabdot-' +
+                   key + '"></span>';
+    tabs.appendChild(el);
+  }
+}
+
+async function poll() {
+  try {
+    STATE = await (await fetch('api/state')).json();
+    document.getElementById('conn').textContent = '';
+  } catch (e) {
+    document.getElementById('conn').textContent = 'dashboard disconnected';
+    return;
+  }
+  updateActive();
+  render();
+}
+
+function nodeFaultCount(key) {
+  const ps = (STATE[key] || {}).params || {};
+  return Object.values(ps).filter(p => p.active).length;
+}
+
+function updateActive() {
+  // per-tab dot
+  for (const key of Object.keys(SCHEMA)) {
+    const n = nodeFaultCount(key);
+    const dot = document.getElementById('tabdot-' + key);
+    if (dot) dot.textContent = n ? '●' : '';
+  }
+  // banner across all sensors
+  const bar = document.getElementById('active');
+  bar.innerHTML = '<span class="lead">Active faults:</span>';
+  let total = 0;
+  for (const key of Object.keys(SCHEMA)) {
+    const node = STATE[key] || {};
+    if (!node.online) {
+      bar.insertAdjacentHTML('beforeend',
+        '<span class="chip">' + SCHEMA[key].title + ' offline</span>');
+      continue;
+    }
+    for (const [name, p] of Object.entries(node.params || {})) {
+      if (!p.active) continue;
+      total++;
+      const v = (typeof p.value === 'number') ? (+p.value.toFixed(4)) : p.value;
+      bar.insertAdjacentHTML('beforeend',
+        '<span class="chip">' + SCHEMA[key].title + ' · ' + name +
+        ' = ' + v + '</span>');
+    }
+  }
+  if (!total && [...Object.values(STATE)].every(n => n.online))
+    bar.insertAdjacentHTML('beforeend',
+      '<span class="chip none">all clean</span>');
+}
+
+function render() {
+  // Don't rebuild the DOM out from under an active slider drag.
+  if (dragging) return;
+  const body = document.getElementById('body');
+  const node = STATE[activeTab] || {};
+  if (!node.online) {
+    body.innerHTML = '<div class="offline">' + SCHEMA[activeTab].ros_node +
+      ' is offline — start the injector node, then this tab populates.</div>';
+    return;
+  }
+  const wrap = document.createElement('div');
+  wrap.className = 'sections';
+  for (const section of SCHEMA[activeTab].sections)
+    wrap.appendChild(renderSection(section, node.params));
+  body.innerHTML = '';
+  body.appendChild(wrap);
+}
+
+function renderSection(section, params) {
+  const sec = document.createElement('div');
+  sec.className = 'section';
+  let fault = false;
+  const rows = document.createElement('div');
+  for (const spec of section.params) {
+    const st = params[spec.name] || {};
+    if (st.active) fault = true;
+    rows.appendChild(renderRow(spec, st));
+  }
+  if (fault) sec.classList.add('has-fault');
+  sec.innerHTML = '<h3>' + section.title + '</h3>';
+  sec.appendChild(rows);
+  return sec;
+}
+
+function renderRow(spec, st) {
+  const row = document.createElement('div');
+  row.className = 'row' + (st.active ? ' fault' : '') +
+                  (st.disabled ? ' disabled' : '');
+  const label = document.createElement('label');
+  label.textContent = spec.label;
+  row.appendChild(label);
+
+  if (spec.kind === 'enum') {
+    const box = document.createElement('div');
+    box.className = 'modes';
+    for (const opt of spec.options) {
+      const b = document.createElement('button');
+      b.textContent = opt;
+      if (st.value === opt)
+        b.className = 'sel' + (opt !== 'none' ? ' warn' : '');
+      b.onclick = () => setParam(spec.name, opt);
+      box.appendChild(b);
+    }
+    row.appendChild(box);
+  } else if (spec.kind === 'bool') {
+    const sw = document.createElement('label');
+    // Only 'on = fault' switches turn red; 'enabled' (on = healthy) stays blue.
+    sw.className = 'switch' + (spec.fault === 'is_true' ? ' warn' : '');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!st.value;
+    cb.disabled = !!st.disabled;
+    cb.onchange = () => setParam(spec.name, cb.checked);
+    const sl = document.createElement('span');
+    sl.className = 'slider';
+    sw.appendChild(cb); sw.appendChild(sl);
+    row.appendChild(sw);
+  } else if (spec.min !== null && spec.min !== undefined &&
+             spec.max !== null && spec.max !== undefined) {
+    // Ranged float → slider. Commit to the API only on release (change),
+    // updating the live readout while dragging (input).
+    const wrap = document.createElement('div');
+    // 'warn' tints the track red when this knob is an active fault.
+    wrap.className = 'sliderwrap' + (st.active ? ' warn' : '');
+    const range = document.createElement('input');
+    range.type = 'range';
+    range.min = spec.min;
+    range.max = spec.max;
+    range.step = (spec.step === null || spec.step === undefined) ? 'any' : spec.step;
+    let cur = st.value;
+    if (cur === null || cur === undefined)
+      cur = (spec.clean === null || spec.clean === undefined) ? spec.min : spec.clean;
+    range.value = cur;
+    range.disabled = !!st.disabled;
+    const out = document.createElement('span');
+    out.className = 'sval';
+    const fmt = v => +(+v).toFixed(4);
+    out.textContent = fmt(cur);
+    range.onpointerdown = () => { dragging = true; };
+    range.oninput = () => { out.textContent = fmt(range.value); };
+    range.onchange = () => { dragging = false; setParam(spec.name, parseFloat(range.value)); };
+    range.onpointercancel = () => { dragging = false; };
+    wrap.appendChild(range);
+    wrap.appendChild(out);
+    row.appendChild(wrap);
+  } else {
+    const inp = document.createElement('input');
+    inp.type = 'number';
+    inp.step = 'any';
+    inp.value = (st.value === null || st.value === undefined) ? '' : st.value;
+    inp.disabled = !!st.disabled;
+    const commit = () => {
+      if (inp.value !== '') setParam(spec.name, parseFloat(inp.value));
+    };
+    inp.onchange = commit;
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
+    row.appendChild(inp);
+  }
+
+  if (st.disabled && st.reason) {
+    const r = document.createElement('span');
+    r.className = 'reason';
+    r.textContent = st.reason;
+    row.appendChild(r);
+  }
+  return row;
+}
+
+async function setParam(name, value) {
+  await fetch('api/set', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ node: activeTab, name, value }),
+  });
+  poll();
+}
+
+async function resetNode() {
+  await fetch('api/reset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ node: activeTab }),
+  });
+  poll();
+}
+
+async function resetAll() {
+  await fetch('api/reset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  poll();
+}
+
+boot();
+</script>
+</body>
+</html>
