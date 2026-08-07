@@ -6,7 +6,7 @@
 > Update this file whenever the plan, methods, or constraints change. Date every
 > significant change in the Changelog at the bottom.
 >
-> **Last updated:** 2026-06-19
+> **Last updated:** 2026-06-22
 
 ---
 
@@ -165,6 +165,8 @@ Keep this a tunable, comparable component.
       NEES/NIS consistency, per-scenario robustness.
 
 ### Phase 1 — Dataset generation *(the linchpin)*
+> **Detailed design: see Section 9 (Data Collection Pipeline).** The decisions
+> below (I/O contract, ground-truth definition, recording format) are pinned there.
 - [ ] Define a scenario matrix: motion patterns (straight, turns, figure-8,
       stop-go) × fault types × magnitudes × onset times × single/compound faults.
 - [ ] For each run, record synchronized: raw sensors, GT pose, active-fault
@@ -263,6 +265,106 @@ compounds), not just unseen time windows. Fixed seeds for reproducibility.
 - **ATE / RPE** — absolute / relative trajectory error.
 - **NLOS** — non-line-of-sight (GPS multipath fault mode).
 - **AKF / VB-AKF** — adaptive / variational-Bayes adaptive Kalman filter.
+
+---
+
+## 9. Data Collection Pipeline — Detailed Design *(Phase 1 linchpin)*
+
+> **Status:** design agreed 2026-06-22, **not yet implemented**. This section is
+> the spec to review before writing any pipeline code. It answers the two gating
+> questions: *what is the data* and *what is the ground truth*.
+
+### 10.1 Decision summary (what we settled)
+| Decision | Choice | Rationale |
+|---|---|---|
+| Model task | **Adaptive R** (per-sensor reliability), *not* end-to-end pose | Keeps the trusted EKF as the math core; AI only modulates trust. Matches §2.1, §4. |
+| Model topology | **One shared model, per-sensor outputs** (multi-head) | Sees cross-sensor consistency — the real novelty (§2.4, R-notes §4-B). Not N separate models. |
+| Ground-truth label | **Error-derived oracle R** from `/gazebo/model_states`, *not* injected σ | Correct for all fault types (bias/drift/spike), unlike σ-based R (R-notes §2). |
+| Recording format | **Both** — rosbag (raw fidelity) **+** offline CSV exporter (training rows) | Bag is replayable/lossless; CSV is model-ready. Decouples collection from feature design. |
+| Fault flag | Logged for **labels & eval only**, never a model input | Feeding it back is the "cheat" (§2.2). |
+
+### 10.2 The I/O contract (this *is* "what is the data")
+The model is the function:
+
+```
+f( per-sensor behaviour features over a sliding window )
+        → per-sensor reliability  w_wheel, w_imu, w_gps ∈ (0,1]
+        → applied to the filter as  R_eff = g(R_base, w)   (§4.3)
+```
+
+**INPUTS** (per sensor, per update — all signal-level, no self-reported covariance):
+
+| Feature | Why it matters | Source |
+|---|---|---|
+| innovation `ν = z − H·x̂` (per component) | primary fault tell | EKF update (must be exposed, §9.4) |
+| NIS `νᵀ S⁻¹ ν` | scale-free normalized innovation | EKF update |
+| `S = H·P·Hᵀ + R` diagonal | filter's own confidence in this measurement | EKF update |
+| windowed mean / var / min-max / range of `ν` | separates noise vs bias vs drift | rolling buffer |
+| 1st/2nd differences (jerk), zero-variance (stuck), saturation flag | temporal fault signatures | rolling buffer |
+| measurement value `z`, arrival rate, Δt-since-last, gap/dropout | spike & dropout context | message header |
+| **cross-sensor consistency** (e.g. odom `vyaw` − IMU `gyro_z`; accel-implied vs odom velocity) | highest-value signal; what innovation-only methods lack | time-aligned streams |
+
+> Explicitly **excluded** from inputs: the message's self-reported covariance / R
+> field (the §2.2 cheat). It *may* be logged as a column for analysis but must not
+> be a training feature in the signal-only variant.
+
+**OUTPUTS / LABELS** (this *is* "what is the ground truth"):
+
+For each sensor measurement `(z, H)` arriving at time `t`, take the nearest
+Gazebo-truth pose `x_true(t)` and compute the **error-derived oracle R**:
+
+```
+residual_i   = z_i − (H · x_true)_i          # true measurement error, per component
+label_R_i    = residual_i²                    # instantaneous squared error
+label_R_i^win = Var over sliding window of residual_i   # the R that best explains this sensor now
+```
+
+The reliability label is the monotone inverse mapping of `label_R` back through the
+chosen `R_eff = g(R_base, w)` (§4.3) — i.e. the `w` that would have made the EKF
+use the oracle R. We store **both** the raw `label_R` and the derived `w` so the
+model can be trained to regress either target.
+
+Secondary **fault-state label** (kept for evaluation/stratification, per §9.1):
+fault type, magnitude, on/off, per sensor — read from the injector params /
+`fault_web` state at each timestep.
+
+### 10.3 Truth & topic sources
+| Role | Topic | Notes |
+|---|---|---|
+| Ground-truth pose | `/gazebo/model_states` | extract the Husky model pose+twist; same source the plotters use |
+| Faulted sensors (model sees these) | `/wheel/odom_noisy`, `/imu/data_noisy`, `/odometry/gps_noisy` | the realistic degraded inputs |
+| Clean sensors (reference) | `/wheel/odom`, `/imu/data`, `/odometry/gps_clean` | optional, for analysis |
+| Filter internals | from the custom EKF (`kalmanfilters`) per-update | `ν`, `S`, `NIS` — requires §9.4 |
+| Fault schedule (label source) | injector params / `fault_web` state | what was actually injected |
+| EKF output (eval) | `/odometry/ekf_{local,global}` | for downstream metric computation |
+
+### 10.4 Required code change — expose EKF internals (the only core change)
+`EkfCore.update()` (`kalmanfilters/kalmanfilters/ekf_core.py`) computes
+`innovation`, `S`, and `NIS` internally and then **discards them**. To log
+features we must surface them:
+- Return a small per-update record `{ν, S, NIS, z, H-id, applied}` from
+  `update()` (or stash on `self.last_update`), without changing filter math.
+- `ekf_node_base.py` sensor callbacks (`add_odom_source` / `add_imu_source`)
+  publish/forward that record tagged with the sensor id and stamp.
+- Keep it behind a flag/topic so production runs are unaffected.
+
+### 10.5 Components to build
+1. **EKF internals exposure** (§9.4) — plus a unit test asserting `ν`, `S`, `NIS`
+   match a hand-computed example. *Smallest, do first.*
+2. **Scenario runner** (Phase 0 item): scripted drive pattern + timed fault
+   schedule + deterministic seed + `ros2 bag record` of the §9.3 topics.
+3. **CSV exporter** (offline): reads a bag, time-aligns each sensor update to the
+   nearest Gazebo-truth pose, builds the §9.2 feature row, computes the
+   error-derived label + fault-state label, writes one training-ready CSV per run.
+4. **Dataset assembler**: concatenates runs, applies **whole-scenario** train/test
+   splits (no time-window leakage, §5 Phase 1), records scenario metadata.
+
+### 10.6 Open questions for review
+- Sliding-window length & stride (per sensor — wheel ~500 Hz vs GPS ~10 Hz differ).
+- Alignment policy: nearest-truth vs interpolated truth pose at the measurement stamp.
+- Where the exporter lives: new package vs a module under `husky_sensor_sim`.
+- Whether to also emit a "nominal-covariance" variant now (Phase 0 cheat removal)
+  so collected data already reflects the realistic no-self-report condition.
 
 ---
 
