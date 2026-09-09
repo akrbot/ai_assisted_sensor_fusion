@@ -6,7 +6,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 
 
@@ -20,12 +20,18 @@ def generate_launch_description():
     # which then owns the TF tree instead.
     use_rl = LaunchConfiguration('use_robot_localization')
 
+    # Which world file (from husky_bringup/worlds/) to load.
+    world_file = LaunchConfiguration('world_file')
+
     desc_share       = get_package_share_directory(desc_pkg)
     bringup_share    = get_package_share_directory(bringup_pkg)
     sensor_sim_share = get_package_share_directory(sensor_sim_pkg)
 
-    # Make Gazebo find husky meshes
-    gazebo_model_path = os.path.join(get_package_prefix(desc_pkg), 'share')
+    # Make Gazebo find husky meshes, plus the standalone aws_warehouse model
+    # set (bucket, shelves, pallet jack, etc.) used by the custom worlds.
+    aws_warehouse_model_path = '/home/mglocadmin/gazebo_models/aws_warehouse'
+    gazebo_model_path = os.path.join(get_package_prefix(desc_pkg), 'share') \
+        + os.pathsep + aws_warehouse_model_path
     if 'GAZEBO_MODEL_PATH' in os.environ:
         os.environ['GAZEBO_MODEL_PATH'] += os.pathsep + gazebo_model_path
     else:
@@ -48,7 +54,7 @@ def generate_launch_description():
 
     # Gazebo simulator — world file loads libgazebo_ros_state.so so that
     # /gazebo/model_states is published (needed for ground-truth plotters)
-    world = os.path.join(bringup_share, 'worlds', 'empty.world')
+    world = PathJoinSubstitution([bringup_share, 'worlds', world_file])
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(get_package_share_directory('gazebo_ros'),
@@ -195,6 +201,9 @@ def generate_launch_description():
             description='Run the robot_localization EKF stack (clean+noisy, '
                         'local+global). Set false to free the TF tree for an '
                         'alternative localization stack.'),
+        DeclareLaunchArgument(
+            'world_file', default_value='empty.world',
+            description='World file name (from husky_bringup/worlds/) to load.'),
         rsp,
         gazebo,
         spawn_entity,

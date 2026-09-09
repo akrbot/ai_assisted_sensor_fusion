@@ -1,0 +1,229 @@
+<?xml version="1.0" ?>
+<sdf version="1.6">
+  <world name="warehouse_20x20">
+
+    <!-- Geographic datum for the GPS sensor (gazebo_ros_gps_sensor).
+         The robot spawns at the local origin, which maps to this lat/lon. -->
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>47.397971</latitude_deg>
+      <longitude_deg>8.546164</longitude_deg>
+      <elevation>0.0</elevation>
+      <heading_deg>0.0</heading_deg>
+    </spherical_coordinates>
+
+    <scene>
+      <ambient>0.6 0.6 0.6 1</ambient>
+      <background>0.7 0.7 0.7 1</background>
+      <shadows>true</shadows>
+    </scene>
+
+    <include>
+      <uri>model://sun</uri>
+    </include>
+
+    <!--
+      20m x 20m indoor warehouse room, sparsely laid out.
+
+      Room is split into 3 equal columns along X (each ~6.67m wide):
+        column 1 (left)   x in [-10.00, -3.33]  -> shelving + equipment
+        column 2 (middle) x in [ -3.33, +3.33]  -> kept EMPTY, robot travel aisle
+        column 3 (right)  x in [ +3.33, +10.00] -> shelving + equipment
+
+      Shelves sit at x = +-9.0, ~0.56m clear of the x=+-10 walls (thin
+      0.88m-deep side facing the aisle; see the shelf note below).
+
+      All included models are individually renamed (see aws_warehouse repo);
+      GAZEBO_MODEL_PATH must include the aws_warehouse models directory
+      (handled in sim.launch.py).
+    -->
+
+    <!-- Floor: 20m x 20m, top surface at z=0 -->
+    <model name="floor">
+      <static>true</static>
+      <pose>0 0 -0.05 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry>
+            <box><size>20 20 0.1</size></box>
+          </geometry>
+        </collision>
+        <visual name="visual">
+          <geometry>
+            <box><size>20 20 0.1</size></box>
+          </geometry>
+          <material>
+            <script>
+              <uri>file://media/materials/scripts/gazebo.material</uri>
+              <name>Gazebo/Grey</name>
+            </script>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Perimeter walls: 3m tall, 0.15m thick -->
+    <model name="wall_north">
+      <static>true</static>
+      <pose>0 10 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>20 0.15 3</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>20 0.15 3</size></box></geometry>
+          <material><script><name>Gazebo/White</name></script></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="wall_south">
+      <static>true</static>
+      <pose>0 -10 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>20 0.15 3</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>20 0.15 3</size></box></geometry>
+          <material><script><name>Gazebo/White</name></script></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="wall_east">
+      <static>true</static>
+      <pose>10 0 1.5 0 0 1.5708</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>20 0.15 3</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>20 0.15 3</size></box></geometry>
+          <material><script><name>Gazebo/White</name></script></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="wall_west">
+      <static>true</static>
+      <pose>-10 0 1.5 0 0 1.5708</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>20 0.15 3</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>20 0.15 3</size></box></geometry>
+          <material><script><name>Gazebo/White</name></script></material>
+        </visual>
+      </link>
+    </model>
+
+    <!--
+      Shelf mesh's real footprint (measured from the COLLADA geometry,
+      including per-node transform matrices): 3.92m long x 0.88m deep x
+      2.61m tall, with its local origin already at floor level (z=0).
+      Rotated yaw=1.5708 (90 deg) so the long axis runs along the wall
+      (world Y) and the short axis faces into the aisle (world X) -
+      unrotated, the long axis was poking out through the perimeter wall.
+    -->
+
+    <!-- ===================== Column 1 (left, x = -9.0) ===================== -->
+
+    <include>
+      <uri>model://shelf_d</uri>
+      <name>shelf_left_1</name>
+      <pose>-9 -7.5 0 0 0 1.5708</pose>
+    </include>
+
+    <include>
+      <uri>model://shelf_e</uri>
+      <name>shelf_left_2</name>
+      <pose>-9 -2.5 0 0 0 1.5708</pose>
+    </include>
+
+    <include>
+      <uri>model://shelf_d</uri>
+      <name>shelf_left_3</name>
+      <pose>-9 2.5 0 0 0 1.5708</pose>
+    </include>
+
+    <include>
+      <uri>model://shelf_e</uri>
+      <name>shelf_left_4</name>
+      <pose>-9 7.5 0 0 0 1.5708</pose>
+    </include>
+
+    <include>
+      <uri>model://pallet_jack</uri>
+      <name>pallet_jack_left</name>
+      <pose>-7.6 -5 0 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://trash_can</uri>
+      <name>trash_can_left</name>
+      <pose>-7.6 0 0 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://cluttering_a</uri>
+      <name>clutter_left_1</name>
+      <pose>-7.6 5 0 0 0 0</pose>
+    </include>
+
+    <!-- ===================== Column 3 (right, x = +9.0) ===================== -->
+
+    <include>
+      <uri>model://shelf_e</uri>
+      <name>shelf_right_1</name>
+      <pose>9 -7.5 0 0 0 1.5708</pose>
+    </include>
+
+    <include>
+      <uri>model://shelf_d</uri>
+      <name>shelf_right_2</name>
+      <pose>9 -2.5 0 0 0 1.5708</pose>
+    </include>
+
+    <include>
+      <uri>model://shelf_e</uri>
+      <name>shelf_right_3</name>
+      <pose>9 2.5 0 0 0 1.5708</pose>
+    </include>
+
+    <include>
+      <uri>model://shelf_d</uri>
+      <name>shelf_right_4</name>
+      <pose>9 7.5 0 0 0 1.5708</pose>
+    </include>
+
+    <include>
+      <uri>model://desk</uri>
+      <name>desk_right</name>
+      <pose>7.6 -5 0 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://bucket</uri>
+      <name>bucket_right</name>
+      <pose>7.6 0 0 0 0 0</pose>
+    </include>
+
+    <include>
+      <uri>model://cluttering_c</uri>
+      <name>clutter_right_1</name>
+      <pose>7.6 5 0 0 0 0</pose>
+    </include>
+
+    <!-- Publishes /gazebo/model_states and /gazebo/link_states -->
+    <plugin name="gazebo_ros_state" filename="libgazebo_ros_state.so">
+      <ros>
+        <namespace>/gazebo</namespace>
+      </ros>
+      <update_rate>30.0</update_rate>
+    </plugin>
+
+  </world>
+</sdf>

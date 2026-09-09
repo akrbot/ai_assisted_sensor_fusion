@@ -1,5 +1,8 @@
 # teleop_twist_joy mapping for a Logitech Dual Action gamepad (D-input mode,
-# 6 axes / 12 buttons — as seen on /dev/input/js0).
+# 6 axes / 12 buttons — as seen on /dev/input/js0), calibrated from jstest-gtk:
+# axis 1 (left stick vertical) reports -32767 up / +32767 down, axis 2 (left
+# stick horizontal) reports -32767 left / +32767 right. Scales below are
+# positive so "up" drives forward and "left" turns left.
 teleop_twist_joy_node:
   ros__parameters:
     axis_linear:    # Left stick vertical
@@ -10,7 +13,7 @@ teleop_twist_joy_node:
       x: 1.5
 
     axis_angular:   # Left stick horizontal
-      yaw: 0
+      yaw: 2
     scale_angular:
       yaw: 0.8
     scale_angular_turbo:
