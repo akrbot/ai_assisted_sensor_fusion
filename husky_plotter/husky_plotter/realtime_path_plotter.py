@@ -201,7 +201,8 @@ class PathPlotWindow(QtWidgets.QMainWindow):
 
     def _build_ui(self):
         pg.setConfigOptions(antialias=True)
-        self.setWindowTitle("Husky localisation — XY paths vs ground truth")
+        self.setWindowTitle(
+            "Husky localisation — XY paths vs ground truth  (press C to clear trail)")
         self.resize(900, 900)
 
         widget = pg.GraphicsLayoutWidget()
@@ -243,9 +244,26 @@ class PathPlotWindow(QtWidgets.QMainWindow):
             if not ok:
                 continue
             xs, ys = self.hist[key]
-            xs.append(x); ys.append(y)
-            self.paths[key].setData(xs, ys)
+            # Skip exact repeats (source at rest between ticks). PyQtGraph
+            # renders a degenerate zero-length segment as a spurious line
+            # spanning the full plot width instead of nothing, so appending
+            # every stationary tick corrupts the whole trail with fake bars.
+            if not xs or x != xs[-1] or y != ys[-1]:
+                xs.append(x); ys.append(y)
+                self.paths[key].setData(xs, ys)
             self.dots[key].setData([x], [y])
+
+    def keyPressEvent(self, event):
+        # 'C' wipes the drawn trail for every source without restarting the
+        # node — handy for dropping an uninteresting lead-in (e.g. a long
+        # straight run before the maneuver you actually want to look at).
+        if event.key() == QtCore.Qt.Key_C:
+            for key in self.node.enabled:
+                self.hist[key] = ([], [])
+                self.paths[key].setData([], [])
+            self.node.get_logger().info('path trail cleared')
+        else:
+            super().keyPressEvent(event)
 
 
 def main(args=None):
