@@ -28,10 +28,13 @@ def generate_launch_description():
     sensor_sim_share = get_package_share_directory(sensor_sim_pkg)
 
     # Make Gazebo find husky meshes, plus the standalone aws_warehouse model
-    # set (bucket, shelves, pallet jack, etc.) used by the custom worlds.
+    # set (bucket, shelves, pallet jack, etc.) and the other standalone models
+    # (cpr_agriculture, ambulance, etc.) used by the custom worlds.
     aws_warehouse_model_path = '/home/mglocadmin/gazebo_models/aws_warehouse'
+    gazebo_models_root_path  = '/home/mglocadmin/gazebo_models'
     gazebo_model_path = os.path.join(get_package_prefix(desc_pkg), 'share') \
-        + os.pathsep + aws_warehouse_model_path
+        + os.pathsep + aws_warehouse_model_path \
+        + os.pathsep + gazebo_models_root_path
     if 'GAZEBO_MODEL_PATH' in os.environ:
         os.environ['GAZEBO_MODEL_PATH'] += os.pathsep + gazebo_model_path
     else:
