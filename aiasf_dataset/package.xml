@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>aiasf_dataset</name>
+  <version>0.0.1</version>
+  <description>Offline bag-to-CSV exporter for the adaptive-R reliability model — turns a recorded rosbag into training-ready windowed features + labels (PROJECT_PLAN.md §9/§10)</description>
+
+  <maintainer email="akr.workspace@gmail.com">akr</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>rosbag2_py</exec_depend>
+  <exec_depend>rosidl_runtime_py</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>gazebo_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>kalmanfilters</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <!-- python3-pandas is not reliably resolvable via rosdep/apt on all setups;
+       if `rosdep install` can't find it, `pip install --user "pandas<2"` into
+       the workspace's Python env (pin <2 to avoid upgrading the system numpy
+       ROS packages are built against — see aiasf_dataset/README notes). -->
+  <exec_depend>python3-pandas</exec_depend>
+
+  <test_depend>ament_copyright</test_depend>
+  <test_depend>ament_flake8</test_depend>
+  <test_depend>ament_pep257</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

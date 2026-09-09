@@ -30,10 +30,12 @@ class EkfLocalNode(EkfNodeBase):
 
         self.add_odom_source(
             self.get_parameter('odom0').value,
-            self.get_parameter('odom0_config').value)
+            self.get_parameter('odom0_config').value,
+            sensor_id='odom0')
         self.add_imu_source(
             self.get_parameter('imu0').value,
-            self.get_parameter('imu0_config').value)
+            self.get_parameter('imu0_config').value,
+            sensor_id='imu0')
 
 
 def main(args=None):

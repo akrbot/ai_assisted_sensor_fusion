@@ -37,6 +37,7 @@ from ament_index_python.packages import get_package_share_directory
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.node import Node
+from std_msgs.msg import String
 
 
 # ── control schema ────────────────────────────────────────────────────────────
@@ -272,8 +273,15 @@ class FaultWebNode(Node):
         self._set_queue = []                        # list of (key, [(name,val)])
         self._queue_lock = threading.Lock()
 
+        # Ground-truth fault schedule for dataset export (aiasf_dataset):
+        # republishes the same snapshot() payload already used by the
+        # dashboard, so `ros2 bag record` captures it for free during a
+        # manual recording session — no separate script/sidecar file needed.
+        self._state_pub = self.create_publisher(String, 'fault_state', 10)
+
         self.create_timer(1.0, self._refresh)       # poll current values
         self.create_timer(0.1, self._drain_sets)    # apply queued writes
+        self.create_timer(0.2, self._publish_state) # 5 Hz fault-state topic
 
         self._httpd = ThreadingHTTPServer((host, port), _Handler)
         self._httpd.node = self
@@ -324,6 +332,14 @@ class FaultWebNode(Node):
             for name, value in pairs:
                 params.append(Parameter(name=name, value=_py_to_pv(value)))
             cli.call_async(SetParameters.Request(parameters=params))
+
+    def _publish_state(self):
+        """Publish the current fault schedule (snapshot()) as JSON, for
+        aiasf_dataset's fault-state labels. Reuses the values already cached
+        by _refresh() — no extra parameter-service calls."""
+        msg = String()
+        msg.data = json.dumps(self.snapshot())
+        self._state_pub.publish(msg)
 
     # ── called from HTTP threads ───────────────────────────────────────────────
     def snapshot(self):

@@ -68,15 +68,17 @@ class EkfGlobalNode(EkfNodeBase):
 
         self.add_odom_source(
             self.get_parameter('odom0').value,
-            self.get_parameter('odom0_config').value)
+            self.get_parameter('odom0_config').value,
+            sensor_id='odom0')
         self.add_imu_source(
             self.get_parameter('imu0').value,
-            self.get_parameter('imu0_config').value)
+            self.get_parameter('imu0_config').value,
+            sensor_id='imu0')
         # GPS is the absolute source — seed the filter origin from the first fix.
         self.add_odom_source(
             self.get_parameter('odom1').value,
             self.get_parameter('odom1_config').value,
-            seed_on_first=True)
+            sensor_id='odom1', seed_on_first=True)
 
     def _publish_tf(self, now, x):
         """Publish map->odom = (map->base) * (odom->base)^-1."""

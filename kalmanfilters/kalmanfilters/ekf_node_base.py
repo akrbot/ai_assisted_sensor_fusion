@@ -9,11 +9,14 @@ Responsibilities:
   * publish nav_msgs/Odometry and the world_frame->odom (or ->base) TF
 """
 
+import json
+
 import numpy as np
 import rclpy
 from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
+from std_msgs.msg import String
 from geometry_msgs.msg import TransformStamped
 from tf2_ros import TransformBroadcaster
 
@@ -35,6 +38,7 @@ class EkfNodeBase(Node):
         self.declare_parameter('sensor_timeout', 0.1)
         self.declare_parameter('two_d_mode', True)
         self.declare_parameter('publish_tf', True)
+        self.declare_parameter('publish_debug_topic', False)
         self.declare_parameter('map_frame', 'map')
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('base_link_frame', 'base_footprint')
@@ -80,6 +84,11 @@ class EkfNodeBase(Node):
             two_d_mode=bool(gp('two_d_mode').value),
         )
 
+        self._publish_debug = bool(gp('publish_debug_topic').value)
+        self._debug_pub = (
+            self.create_publisher(String, 'ekf_debug', 10)
+            if self._publish_debug else None)
+
         self.pub = self.create_publisher(Odometry, self.output_topic, 10)
         self.tf_broadcaster = TransformBroadcaster(self)
         self._last_predict = None
@@ -98,7 +107,7 @@ class EkfNodeBase(Node):
     # ------------------------------------------------------------------ #
     # Subscription factories used by subclasses
     # ------------------------------------------------------------------ #
-    def add_odom_source(self, topic, config, seed_on_first=False):
+    def add_odom_source(self, topic, config, sensor_id, seed_on_first=False):
         cfg = list(config)
 
         def cb(msg):
@@ -110,11 +119,14 @@ class EkfNodeBase(Node):
             if not self.ekf.initialized and seed_on_first:
                 self.ekf.seed(z, H)
                 return
-            self.ekf.update(z, H, R, self.mahalanobis_threshold)
+            stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            self.ekf.update(z, H, R, self.mahalanobis_threshold,
+                             sensor_id=sensor_id, stamp=stamp)
+            self._maybe_publish_debug()
 
         self.create_subscription(Odometry, topic, cb, 10)
 
-    def add_imu_source(self, topic, config):
+    def add_imu_source(self, topic, config, sensor_id):
         cfg = list(config)
 
         def cb(msg):
@@ -128,9 +140,34 @@ class EkfNodeBase(Node):
                 # Orientation seeds yaw so the very first predict is sane.
                 self.ekf.seed(z, H)
                 return
-            self.ekf.update(z, H, R, self.mahalanobis_threshold)
+            stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            self.ekf.update(z, H, R, self.mahalanobis_threshold,
+                             sensor_id=sensor_id, stamp=stamp)
+            self._maybe_publish_debug()
 
         self.create_subscription(Imu, topic, cb, 10)
+
+    def _maybe_publish_debug(self):
+        """Publish the most recent EkfUpdateRecord as JSON on 'ekf_debug',
+        for live `ros2 topic echo` sanity-checking only. Off by default
+        (publish_debug_topic:=false); no consumer in this repo depends on it —
+        the CSV exporter re-runs the EKF offline and reads last_update
+        in-process instead."""
+        if not self._publish_debug or self.ekf.last_update is None:
+            return
+        r = self.ekf.last_update
+        payload = {
+            'sensor_id': r.sensor_id,
+            'stamp': r.stamp,
+            'z': r.z.tolist(),
+            'nu': r.nu.tolist(),
+            'S': r.S.tolist(),
+            'nis': r.nis,
+            'applied': r.applied,
+        }
+        msg = String()
+        msg.data = json.dumps(payload)
+        self._debug_pub.publish(msg)
 
     # ------------------------------------------------------------------ #
     # Timer: predict + publish

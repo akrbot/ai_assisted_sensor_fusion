@@ -21,6 +21,9 @@ This class deliberately knows nothing about ROS messages. Nodes are responsible
 for converting sensor messages into (z, H, R) triples and calling update().
 """
 
+from dataclasses import dataclass
+from typing import Optional
+
 import numpy as np
 
 STATE_DIM = 15
@@ -36,6 +39,21 @@ AX, AY, AZ = 12, 13, 14
 def wrap_angle(a: float) -> float:
     """Wrap an angle to (-pi, pi]."""
     return (a + np.pi) % (2.0 * np.pi) - np.pi
+
+
+@dataclass
+class EkfUpdateRecord:
+    """Snapshot of the most recent update() call, for feature extraction /
+    debugging. EkfCore stays ROS-free; sensor_id is an opaque string supplied
+    by the caller (e.g. 'odom0', 'imu0', 'odom1')."""
+    sensor_id: Optional[str]
+    stamp: Optional[float]
+    z: np.ndarray
+    H: np.ndarray
+    nu: np.ndarray      # innovation, post angle-wrap
+    S: np.ndarray
+    nis: float
+    applied: bool
 
 
 class EkfCore:
@@ -61,6 +79,7 @@ class EkfCore:
         self.x = np.zeros(STATE_DIM)
         self.two_d_mode = two_d_mode
         self.initialized = False
+        self.last_update: Optional[EkfUpdateRecord] = None
 
         # States forced to zero when running in 2D mode.
         self._planar_zero = [Z, ROLL, PITCH, VZ, VROLL, VPITCH, AZ]
@@ -128,7 +147,8 @@ class EkfCore:
     # ------------------------------------------------------------------ #
     # Correction
     # ------------------------------------------------------------------ #
-    def update(self, z, H, R, mahalanobis_threshold=None) -> bool:
+    def update(self, z, H, R, mahalanobis_threshold=None,
+               sensor_id=None, stamp=None) -> bool:
         """Fuse a measurement.
 
         Parameters
@@ -139,6 +159,11 @@ class EkfCore:
         mahalanobis_threshold : float or None
             If set, reject the measurement when the normalized innovation
             squared (NIS) exceeds threshold**2 (chi-square outlier gate).
+        sensor_id : str or None
+            Opaque caller-supplied identifier, stashed on `self.last_update`
+            for feature extraction / debugging. Not used by the filter math.
+        stamp : float or None
+            Caller-supplied timestamp (seconds), stashed the same way.
 
         Returns
         -------
@@ -161,10 +186,18 @@ class EkfCore:
 
         S = H @ self.P @ H.T + R
 
-        if mahalanobis_threshold is not None:
-            nis = float(innovation @ np.linalg.solve(S, innovation))
-            if nis > mahalanobis_threshold ** 2:
-                return False
+        # NIS is always computed (not just when gating is enabled) so it is
+        # available as a feature even with the repo's default
+        # mahalanobis_threshold: 0.0 (disabled).
+        nis = float(innovation @ np.linalg.solve(S, innovation))
+        gated = mahalanobis_threshold is not None and nis > mahalanobis_threshold ** 2
+
+        self.last_update = EkfUpdateRecord(
+            sensor_id=sensor_id, stamp=stamp, z=z.copy(), H=H.copy(),
+            nu=innovation.copy(), S=S.copy(), nis=nis, applied=not gated)
+
+        if gated:
+            return False
 
         K = self.P @ H.T @ np.linalg.inv(S)
         self.x = self.x + K @ innovation
