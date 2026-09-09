@@ -6,7 +6,7 @@
 > Update this file whenever the plan, methods, or constraints change. Date every
 > significant change in the Changelog at the bottom.
 >
-> **Last updated:** 2026-06-22
+> **Last updated:** 2026-09-08
 
 ---
 
@@ -159,6 +159,8 @@ Keep this a tunable, comparable component.
 - [ ] **Remove/flag the covariance cheat** for experiments: add a mode where
       faulted sensors report *nominal* covariance (so the filter is NOT told a
       fault occurred — that's the realistic condition the AI must handle).
+      **Deferred to stretch** — see §7A.4; documented as a known limitation for
+      the 1–3 month MVP result.
 - [ ] Scriptable, reproducible scenario runner (drive pattern + timed fault
       schedule + bag record). Deterministic seeds.
 - [ ] Offline metrics module: ATE, RPE, position/heading RMSE, drift rate,
@@ -169,6 +171,9 @@ Keep this a tunable, comparable component.
 > below (I/O contract, ground-truth definition, recording format) are pinned there.
 - [ ] Define a scenario matrix: motion patterns (straight, turns, figure-8,
       stop-go) × fault types × magnitudes × onset times × single/compound faults.
+      **MVP scope (§7A.4):** 2 motion patterns × single-fault-type-at-a-time ×
+      3–4 magnitudes (~40–60 runs), plus a small held-out compound-fault set;
+      full compound-fault training matrix deferred to stretch.
 - [ ] For each run, record synchronized: raw sensors, GT pose, active-fault
       schedule (the injection ground truth).
 - [ ] Build a time-aligned `(features, label)` dataset extractor.
@@ -179,9 +184,12 @@ Keep this a tunable, comparable component.
 - [ ] Hold out whole scenarios for test (no leakage across time windows).
 
 ### Phase 2 — Reliability model
-- [ ] **Baseline:** sliding-window features → XGBoost / small MLP. Must establish
-      this number before anything fancier.
-- [ ] **Main:** 1D-CNN or small GRU/TCN over the window (raw + derived signals).
+- [ ] **Baseline:** sliding-window features → **small MLP** (resolved
+      2026-09-08, §7A.3 — shares the feature pipeline with the temporal model;
+      not XGBoost). Must establish this number before anything fancier.
+- [ ] **Main:** **small 1-layer GRU** over the window (resolved 2026-09-08,
+      §7A.3 — committed architecture for the 1–3 month MVP; LSTM/TCN/1D-CNN
+      comparison deferred to stretch/future work).
 - [ ] Offline eval: detection latency, false-positive rate, weight calibration,
       generalization to unseen fault magnitudes/compounds.
 - [ ] **Feature set** (per sensor, per window):
@@ -249,11 +257,139 @@ compounds), not just unseen time windows. Fixed seeds for reproducibility.
 |---|---|---|
 | 1 | Reliability target = fault-state or error-derived? | Start with both; lead with **error-derived** (more principled). |
 | 2 | Model granularity: per-sensor or per-measurement weight? | Per-sensor first; per-measurement later. |
-| 3 | Adaptive filter: shim vs custom EKF? | **Shim first** (reuse `robot_localization`), custom EKF if needed. |
+| 3 | Adaptive filter: shim vs custom EKF? | **Resolved 2026-09-08 — target the custom `kalmanfilters` EKF directly.** It already exists and is validated against `robot_localization`; wire predicted weights into its `R` construction rather than building the covariance-rewriting shim first. See §7A. |
 | 4 | Does the model see filter internals (innovation/NIS)? | Optional input; keep a signal-only variant for the clean novelty claim. |
 | 5 | Sim-only or real-hardware eventually? | Sim-only for the foreseeable plan. |
 
 *(Append decisions here as they are made.)*
+
+---
+
+## 7A. Timeline-Scoped Study (1–3 month budget)
+
+> **Status:** study completed 2026-09-08, no code changes yet. Answers "what does
+> the model need to look like and how much of §5's full plan is achievable" so
+> that Phase 1's data-collection design (§9/§10) is sized to a real budget
+> instead of the full research programme. First-principles only (no literature
+> survey) — grounded in this doc + `R_MATRIX_AND_AI_NOTES.md` + direct
+> engineering reasoning about this repo's own fault set and sensor rates.
+
+### 7A.1 Effort reality-check
+
+Rough engineer-day estimates for the full pipeline (EKF-internals exposure →
+scenario runner → CSV exporter → model training → EKF integration → baseline
+comparison):
+
+| Component | Est. days | Notes |
+|---|---|---|
+| EKF internals exposure (`ekf_core.py`, `ekf_node_base.py`) | 1–2 | Small, additive, do first whenever coding resumes |
+| Scenario runner + fault schedule automation | 3–5 | Parameter-client calls into existing injectors, motion patterns |
+| Bag recording + running the scenario matrix | 2–3 | Mostly wall-clock/sim time, low code risk |
+| CSV exporter (bag read, truth interpolation, labels, features) | 5–8 | Heaviest new code; needs `rosbag2_py` |
+| Dataset assembly + sanity checks | 2–3 | Whole-scenario train/test split, leakage checks |
+| Baseline model (MLP, not XGBoost — §7A.3) training + eval | 3–4 | Fast to train; most time is in eval/plots |
+| One temporal model training + tuning | 4–6 | See §7A.3 for which one and why only one |
+| EKF integration (adaptive-R inference wrapper) | 3–5 | Gated behind a launch flag, no filter-math change |
+| Baseline comparisons (static-R + robust/NIS-gated) | 1–2 | Both nearly free — static-R exists, gate is one param |
+| Full held-out evaluation + plots | 3–5 | |
+| Debugging buffer + thesis writing | 7–10 | Always underestimated — budget it explicitly |
+| **Core-path total** | **~34–45 days** | ≈ 7–9 weeks full-time-equivalent |
+
+Fits a 1–3 month window **only if scope stays close to this list** — the full
+compound-fault matrix, nominal-covariance dual recording, a genuine IAE/AKF
+baseline, GPS-NLOS extension, and an LSTM-vs-GRU-vs-TCN bake-off would each add
+real days on top of this. §7A.4/§7A.5 spell out what's MVP vs deferred.
+
+### 7A.2 What's expected of the model (unaffected by timeline)
+
+Unchanged by budget — this is what makes the novelty claim (§2.4) defensible:
+
+- **Task:** one shared model, multi-head, regresses `log(R̂_sensor)` (log
+  measurement-noise variance) per sensor — not the weight `w` directly. `w` is
+  a downstream, saturating transform of `R` (§4.3); training on `w` compresses
+  exactly the large-R region (hard failures) where gradient signal matters
+  most. Convert `R̂ → w` only at inference time via whichever `R_eff =
+  g(R_base, w)` mapping is chosen — this also decouples the trained model from
+  that choice.
+- **Input:** per-sensor windowed signal features (raw value, innovation, NIS,
+  `S`-diagonal — the innovation/NIS/`S` features require the §10.4 EKF-exposure
+  change — windowed mean/var/min/max, 1st/2nd difference, stuck/saturation
+  flags, arrival-rate/gap) **plus cross-sensor consistency features** (odom
+  yaw-rate vs gyro-z, accel-implied vs odom-implied motion, odom-vs-GPS
+  displacement) — the highest-value, hardest-to-fake signal per §2.4; must not
+  be dropped under time pressure.
+- **Ground truth:** error-derived oracle R (`residual = z − H·x_true`, `x_true`
+  linearly interpolated between the two bracketing 30 Hz `/gazebo/model_states`
+  samples at each measurement's exact stamp — strictly better than the
+  plotters' zero-order-hold, which is fine for a live GUI but not label
+  quality). Never the injected fault σ.
+- **Window:** 4.0 s at the EKF's 50 Hz tick (200 steps), resampled to one
+  common 50 Hz timeline (not three native-rate streams) — justified by IMU
+  drift being the slowest fault dynamic in the injector set, and by wanting
+  2–3 GPS fixes of before/after context around a spike/jump. Repo-specific,
+  first-principles justification, not a swept hyperparameter — a documented
+  starting point.
+
+### 7A.3 Architecture decision: small GRU, skip the bake-off
+
+With a 1–3 month budget the realistic training set is tens of thousands of
+windows (not millions) from a deliberately-scoped scenario matrix (§7A.4) —
+**model capacity is not the bottleneck, feature/label quality is.**
+
+- **Baseline (Phase 2 "Baseline" item): small MLP, not XGBoost.** The input is
+  already a fixed-size windowed-feature vector, so an MLP shares almost all
+  pre/post-processing with the temporal model (same features, loss, harness) —
+  cheaper than also standing up a separate GBDT pipeline for a result whose
+  only job is establishing the floor. Fall back to XGBoost only if the MLP
+  looks suspiciously weak and an optimization-vs-feature-ceiling question needs
+  ruling out.
+- **Temporal model (Phase 2 "Main" item): one small 1-layer GRU**, hidden size
+  32–64 — not LSTM/TCN/1D-CNN. A GRU has ~25% fewer parameters than an LSTM at
+  the same hidden size (2 gates vs 3) — faster to train, a real iteration-speed
+  win at this data scale. A causal 1D-CNN/TCN is a legitimate faster
+  alternative (fully parallel) worth a "future work" footnote, but a full
+  LSTM-vs-GRU-vs-TCN comparison is real separate work (≈4–6 more days) that
+  trades against the debugging/writing buffer — deferred, not part of the MVP.
+- **Free ablation:** because the MLP baseline and the GRU share the same
+  feature pipeline, "does temporal modeling help over an MLP on identical
+  features" is a clean, reportable result on its own — report both, don't
+  discard the baseline once the GRU is trained.
+
+### 7A.4 Revised MVP data-collection scope
+
+**In scope for the MVP:**
+- Scenario matrix: **2 motion patterns** (straight-line, figure-8) ×
+  **single-fault-type-at-a-time** per sensor × 3–4 magnitude levels — not
+  fully crossed with motion × magnitude × sensor (combinatorial explosion).
+  Target **~40–60 short runs** (2–3 min each, ≈2–3 hours of sim time).
+- A **small held-out compound-fault set** (~10 runs, 2+ simultaneous faults),
+  eval-only — cheap generalization story without a full compound training
+  matrix.
+- **Cheat-covariance recording only** for now; nominal-covariance
+  dual-recording deferred (see below) — document as a known
+  threat-to-validity in the writeup.
+- Ground-truth interpolation and window/stride: unchanged from §7A.2 — cheap
+  to build correctly once, directly gates label quality.
+
+**Deferred to stretch (only if time remains inside the 3-month window):**
+- Full compound-fault *training* matrix.
+- Nominal-covariance honest-mode dual recording (Phase 0 checklist item).
+- LSTM-vs-GRU-vs-TCN architecture comparison.
+- GPS NLOS / Phase 4 model extension (the plan's own "most publishable" story).
+
+### 7A.5 Evaluation scope — one real tension flagged
+
+§6 calls the full baseline hierarchy (clean-EKF, static-noisy-EKF,
+**innovation-adaptive EKF (IAE/AKF)**, robust/NIS-gated EKF, adaptive-AI EKF)
+mandatory. Clean-EKF and static-noisy-EKF already exist. Robust/NIS-gated is
+nearly free (`mahalanobis_threshold` is already wired through `EkfCore`/
+`EkfNodeBase` — just needs to be set and run across the scenario matrix).
+**Innovation-adaptive EKF (IAE/AKF) does not exist anywhere in this repo and is
+genuine, separate implementation work**, not covered by the MVP effort table
+in §7A.1. This is a real risk to the "mandatory baselines" requirement under a
+1–3 month budget — if IAE/AKF turns out to be a hard requirement, something
+else in §7A.1/§7A.4 needs to be cut to make room; decide explicitly once the
+MVP is underway and pace is clearer, rather than assuming it fits by default.
 
 ---
 
@@ -360,15 +496,33 @@ features we must surface them:
    splits (no time-window leakage, §5 Phase 1), records scenario metadata.
 
 ### 10.6 Open questions for review
-- Sliding-window length & stride (per sensor — wheel ~500 Hz vs GPS ~10 Hz differ).
-- Alignment policy: nearest-truth vs interpolated truth pose at the measurement stamp.
+- ~~Sliding-window length & stride~~ **Resolved 2026-09-08** — 4.0 s at the
+  EKF's 50 Hz tick (200 steps), offline export stride 10 ticks. See §7A.2.
+- ~~Alignment policy~~ **Resolved 2026-09-08** — linear interpolation between
+  the two bracketing 30 Hz `/gazebo/model_states` samples at each
+  measurement's exact stamp (not nearest/zero-order-hold). See §7A.2.
 - Where the exporter lives: new package vs a module under `husky_sensor_sim`.
-- Whether to also emit a "nominal-covariance" variant now (Phase 0 cheat removal)
-  so collected data already reflects the realistic no-self-report condition.
+  (Still open — decide when coding resumes.)
+- ~~Whether to also emit a "nominal-covariance" variant now~~ **Resolved
+  2026-09-08 — deferred to stretch**, documented as a known limitation for the
+  MVP. See §7A.4.
 
 ---
 
 ## 9. Changelog
+- **2026-09-08** — Added §7A "Timeline-Scoped Study (1–3 month budget)":
+  effort estimate for the full pipeline, resolved the baseline/main model
+  choice (small MLP, then small GRU — not XGBoost, not an LSTM/TCN bake-off),
+  resolved the window/stride and truth-alignment open questions from §10.6,
+  resolved the shim-vs-custom-EKF question (§7 row 3) in favor of targeting
+  the custom `kalmanfilters` EKF directly, and scoped Phase 0/1 down to an MVP
+  (2 motion patterns, single-fault-at-a-time matrix, cheat-covariance only,
+  small held-out compound-fault eval set) with compound-fault training data,
+  nominal-covariance dual recording, the architecture bake-off, and GPS-NLOS
+  extension deferred to stretch. Flagged the IAE/AKF mandatory-baseline
+  requirement as a real schedule risk not yet covered by the MVP estimate. No
+  source code changed — study only, ahead of resuming EKF-internals-exposure
+  work.
 - **2026-06-19** — Synced inventory with the implemented system: added clean/noisy
   **GPS** (sensor, `gps_fault_injector`, `gps_odom` map-frame projection),
   **global EKFs** (RL clean+noisy in the map frame with GPS), the hand-rolled
