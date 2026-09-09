@@ -12,10 +12,16 @@ realtime_path_plotter_node:
     robot_name: husky
 
     # Which sources to plot. 'gt' (ground truth) is ALWAYS drawn.
-    # Use ['all'] for everything, or list only the keys you want, e.g.
+    # Use ['all'] for everything, ['none'] for ground truth only, or list
+    # only the keys you want, e.g.
     #   sources: ['gps_clean']                      # GPS odom vs ground truth
     #   sources: ['gps_clean', 'gps_noisy']         # both GPS odoms
     #   sources: ['gps_clean', 'ekf_gclean']        # GPS + the global EKF it feeds
+    #
+    # NOTE: a literal empty list (sources: []) will NOT work here — ROS 2's
+    # params-file YAML parser can't type an empty array, so it fails to
+    # override the node's default and the node crashes at startup with
+    # ParameterUninitializedException. Use ['none'] instead.
     #
     # Valid keys:
     #   wheel_clean  wheel_noisy
@@ -24,7 +30,8 @@ realtime_path_plotter_node:
     #   ekf_gclean   ekf_gnoisy       (EKF global clean/noisy)
     #   ekf_lcustom  ekf_gcustom      (custom local/global)
     # sources: ['all']
-    sources: ['ekf_gnoisy', 'ekf_lnoisy', 'ekf_lcustom', 'ekf_gcustom']
+    # sources: ['ekf_gnoisy', 'ekf_lnoisy', 'ekf_lcustom', 'ekf_gcustom']
+    sources: ['none']
 
     # Plot side length in metres (centred on origin) and refresh rate (Hz).
     size: 20.0

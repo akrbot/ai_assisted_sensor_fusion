@@ -24,6 +24,10 @@ Params:
   ~robot_name   (default: husky)
   ~sources      (default: ['all'])  list of keys to plot, or ['all'].
                 e.g. ['gps_clean'] to compare GPS odom against ground truth.
+                Use ['none'] to plot ground truth only — a literal empty
+                list ([]) can't be used here: ROS 2 params-file YAML can't
+                type an empty array, so it fails to override the default
+                and raises ParameterUninitializedException at startup.
   ~size         (default: 20.0)  plot side length in metres
   ~rate         (default: 30.0)  refresh rate in Hz
   ~<key>_topic  per-source topic override (e.g. ~gps_clean_topic)
@@ -131,6 +135,11 @@ class RealtimePathPlotter(Node):
         # Resolve which sources to draw. Ground truth is always included.
         if 'all' in requested:
             enabled = [s.key for s in SOURCES]
+        elif requested == ['none']:
+            # Sentinel for "ground truth only" — a literal empty list can't
+            # be expressed in a ROS 2 params-file YAML (untyped [] breaks
+            # declare_parameter), so 'none' stands in for it here.
+            enabled = []
         else:
             unknown = [k for k in requested if k not in SOURCES_BY_KEY]
             if unknown:
