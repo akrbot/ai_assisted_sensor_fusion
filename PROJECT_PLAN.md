@@ -184,6 +184,11 @@ Keep this a tunable, comparable component.
 - [ ] Hold out whole scenarios for test (no leakage across time windows).
 
 ### Phase 2 — Reliability model
+
+> **Design:** `RELIABILITY_MODEL_DESIGN.md` (2026-09-10) — MLP baseline
+> architecture, input/output contract, loss, and inference→`R_eff` path, plus
+> three open decisions. Read it before writing training code.
+
 - [ ] **Baseline:** sliding-window features → **small MLP** (resolved
       2026-09-08, §7A.3 — shares the feature pipeline with the temporal model;
       not XGBoost). Must establish this number before anything fancier.
@@ -510,6 +515,15 @@ features we must surface them:
 ---
 
 ## 9. Changelog
+- **2026-09-10** — Added `RELIABILITY_MODEL_DESIGN.md`: the Phase 2 MLP
+  baseline design (input contract incl. the per-tick pivot, per-sensor
+  `log R̂` heads over a shared trunk, masked-Huber loss, inference→`R_eff`
+  path). Measured the first real exporter output and confirmed §7A.2's
+  train-on-`log R`-not-`w` decision empirically (77.6 % of wheel `w` labels sit
+  at the 0.05 floor). Flagged a new open issue: error-derived labels are
+  degenerate while the robot is stationary (`corr(|vx|, log R) = 0.77`), which
+  makes a stuck-at-zero encoder feature-identical but oppositely-labelled when
+  parked vs moving. No source code changed — design only.
 - **2026-09-08** — Added §7A "Timeline-Scoped Study (1–3 month budget)":
   effort estimate for the full pipeline, resolved the baseline/main model
   choice (small MLP, then small GRU — not XGBoost, not an LSTM/TCN bake-off),

@@ -96,20 +96,34 @@ ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r /cmd_vel:=/cm
 Everything else (clean sensor topics, EKF output topics, TF) is optional —
 the exporter doesn't read them.
 
+**`--use-sim-time` is required.** Every node in this sim runs with
+`use_sim_time: True`, so sensor messages carry sim-time `header.stamp`s —
+but `/gazebo/model_states` (`gazebo_msgs/ModelStates`) has **no header at
+all**. Without `--use-sim-time`, `ros2 bag record` timestamps that
+headerless topic using the recorder's own wall-clock time instead, leaving
+it on a completely different time axis than every sensor topic. The
+exporter aligns everything to ground truth by timestamp, so a bag recorded
+without this flag silently yields **zero usable rows** (every measurement
+looks like it's "outside the ground-truth time range").
+
 **Local EKF recording** (wheel + IMU only):
 
 ```bash
-ros2 bag record /gazebo/model_states /wheel/odom_noisy /imu/data_noisy /fault_state \
+ros2 bag record --use-sim-time /gazebo/model_states /wheel/odom_noisy /imu/data_noisy /fault_state \
     -o ~/bags/run001
 ```
 
 **Global EKF recording** (adds GPS):
 
 ```bash
-ros2 bag record /gazebo/model_states /wheel/odom_noisy /imu/data_noisy \
+ros2 bag record --use-sim-time /gazebo/model_states /wheel/odom_noisy /imu/data_noisy \
     /odometry/gps_noisy /fault_state \
     -o ~/bags/run001
 ```
+
+`--use-sim-time` also means recording won't start writing until the first
+`/clock` message arrives — make sure Gazebo is already running (§3.1)
+before you launch `ros2 bag record`.
 
 Drive for at least **~10–15 seconds** — the exporter needs a full 4.0 s
 window before it produces its first output row, so anything shorter than

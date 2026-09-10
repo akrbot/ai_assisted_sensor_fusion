@@ -19,9 +19,10 @@
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <!-- python3-pandas is not reliably resolvable via rosdep/apt on all setups;
-       if `rosdep install` can't find it, `pip install --user "pandas<2"` into
-       the workspace's Python env (pin <2 to avoid upgrading the system numpy
-       ROS packages are built against — see aiasf_dataset/README notes). -->
+       if `rosdep install` can't find it, pip-install "pandas<2" into the
+       user site of the workspace's Python env (pin <2 to avoid upgrading
+       the system numpy ROS packages are built against — see the
+       aiasf_dataset/README for the exact command). -->
   <exec_depend>python3-pandas</exec_depend>
 
   <test_depend>ament_copyright</test_depend>
