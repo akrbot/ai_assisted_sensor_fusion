@@ -16,6 +16,9 @@ setup(
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml')),
     ],
     install_requires=['setuptools'],
+    # Without this colcon falls back to `setup.py test` (unittest), which
+    # discovers nothing here and reports a green "Ran 0 tests".
+    tests_require=['pytest'],
     zip_safe=True,
     maintainer='akr',
     maintainer_email='akr.workspace@gmail.com',

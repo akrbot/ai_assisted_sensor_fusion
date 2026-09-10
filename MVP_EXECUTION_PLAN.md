@@ -11,7 +11,8 @@
 Related: `PROJECT_PLAN.md` §7A.4 (MVP data-collection scope), §6 (evaluation
 protocol), Phase 1/Phase 2 checklists; `RELIABILITY_MODEL_DESIGN.md` §9 (build
 order), §2.1 (the pivot), §4.3 (split discipline); `aiasf_dataset/README.md` §7
-(known limitations); `husky_sensor_sim/FAULT_INJECTION.md` §8 (dashboard),
+(the assembler), §8 (known limitations);
+`husky_sensor_sim/FAULT_INJECTION.md` §8 (dashboard),
 §9 (seeding).
 
 ---
@@ -37,7 +38,7 @@ cannot give.
 Nothing in this repo could produce those runs when this plan was written. There
 was no nav2, no waypoint follower, no drive-pattern script, and no
 bag-recording automation anywhere in the tree; `PROJECT_PLAN.md` §10.5 and
-`aiasf_dataset/README.md` §7 both list the scenario runner as not built.
+`aiasf_dataset/README.md` both listed the scenario runner as not built.
 
 **Resolved 2026-09-11 (T2–T4).** `aiasf_scenarios` now produces the matrix with
 one resumable command — launch, drive, inject, record, tear down and export,
@@ -71,7 +72,7 @@ sim time to execute once built.
              ├─► T2 driver ─► T3 runner ─► T4 matrix ─► T5 PILOT ─► T6 full matrix ─┐
  (gui arg) ──┘                                             │                        │
                                                            │                        │
- T7 assembler ────────────────────────────────────────────►┤                        ├─► T9 TRAIN
+ T7 assembler DONE ───────────────────────────────────────►┤                       ├─► T9 TRAIN
       (needs only the frozen CSV schema)                   │                        │
                                                            │                        │
  T8 MLP + trainer ─────────────────────────────────────────┘────────────────────────┘
@@ -87,20 +88,23 @@ assembler and model code all touch the same bytes.
 |---|---|---|
 | ~~**T1** injector seeding~~ DONE | ~~T3 runner~~ DONE | **T9** train MLP *(needs T6+T7+T8)* |
 | ~~**T2** scenario driver node~~ DONE | ~~T4 matrix spec~~ DONE | T10 offline eval *(needs T9)* |
-| **T7** dataset assembler | **T5 pilot** — green on `straight` | |
+| ~~**T7** dataset assembler~~ DONE | **T5 pilot** — green on `straight`, gate 5 now green | |
 | **T8** MLP + trainer | **T6 full matrix** *(blocked on the §5.3 decision)* | |
 | ~~**§5** `R_base` constant~~ RESOLVED (§5.2) | **§5.3** motion/fault pairing — a decision, not a task | |
 
 Three lanes run concurrently. One person can interleave them because T6 is
 mostly unattended sim time.
 
-**Status 2026-09-11:** the collection lane (T1–T4) is built and exercised, and
+**Status 2026-09-11 (third pass):** T7 is built and run against the 16 bags on
+disk, so gate 5 is green and T8 is now the only unblocked task left. The
+collection lane (T1–T4) is built and exercised, and
 the label normalization that blocked T5 is fixed (§5.2: motion-conditioned
 `R_base`, clean-run motion gap 1160× → 1.1×). T5 now passes every gate on
 `straight` with clean four-order magnitude separation, and fails on `figure8`
 for a physical reason — skid-steer slip (§5.3). What stands between here and T6
 is one design decision about which motion to pair with which fault family, not
-more code. T7 and T8 remain genuinely unblocked.
+more code. T8 remains genuinely unblocked, and now has a
+`dataset_manifest.json` to take its input width from.
 
 ### 2.2 The one real coupling
 
@@ -424,7 +428,13 @@ proven end to end:** given a calibrated denominator and a motion in which the
 fault is observable at all, every gate passes for both sensors and the
 magnitude ordering is clean over three to four orders of magnitude. Onset
 latency is +0.49 s to +1.30 s throughout, inside the predicted ±1 s
-`fault_web` quantization. Gate 5 still needs T7.
+`fault_web` quantization.
+
+**Gate 5 — PASS (2026-09-11, third pass).** T7 assembles all 16 `ekf_local`/
+`int` runs into 9 train / 3 val / 4 test runs with pairwise-disjoint `run_id`
+sets, asserted both on the assignment and on the written CSVs, and no held-out
+`(family, magnitude)` cell appears in `train.csv`. All five pilot gates are now
+green.
 
 **Two measurement traps found while building `check_pilot`**, both of which
 made the pipeline look broken when it was not:
@@ -449,9 +459,9 @@ that makes its fault observable, to keep both and accept the `figure8` rows as
 hard negatives / FPR material, or to widen magnitudes so faults exceed the slip
 error. Not a decision to take inside this plan.
 
-**Not done in this pass:** re-export of `run001`, gate 5 (needs T7), and the
-`ekf_global` `R_base` model (only `ekf_local` is fitted, so global exports
-still use the constants and say so in the run log).
+**Not done in this pass:** re-export of `run001`, and the `ekf_global`
+`R_base` model (only `ekf_local` is fitted, so global exports still use the
+constants and say so in the run log).
 
 ### T6 — Full matrix *(needs T5 green — **currently blocked**, ~3 h sim + oversight)*
 
@@ -459,7 +469,7 @@ still use the constants and say so in the run log).
 Unattended, but check the run log for failures partway. Then batch-export every
 bag twice.
 
-### T7 — Dataset assembler *(ready now, ~2 days)*
+### T7 — Dataset assembler — **DONE 2026-09-11**
 
 New modules in `aiasf_dataset`: `assemble.py`, `splits.py`, `standardize.py`,
 plus an `assemble_dataset` console script in `setup.py`. Uses pandas/numpy only,
@@ -505,6 +515,74 @@ Tests: pivot round-trip on a synthetic two-sensor frame; presence bit set
 correctly for a missing sensor; **leakage test** asserting
 `set(train.run_id) & set(test.run_id) == ∅`; standardization fitted on train
 only.
+
+**As built.** `assemble.py`, `splits.py`, `standardize.py` and an
+`assemble_dataset` console script, exactly as scoped, plus 35 tests
+(`test_assemble.py`, `test_splits.py`, `test_standardize.py`; 60 in the package
+now). Run against the 16 bags on disk:
+
+    ros2 run aiasf_dataset assemble_dataset --datasets ~/datasets --bags ~/bags \
+        --ekf ekf_local --variant int --out ~/datasets/assembled/ekf_local__int
+    16 runs -> ... (ekf_local/int, input_dim=64, heads=2)
+      train   9 runs     6652 rows
+      val     3 runs     2213 rows
+      test    4 runs     2951 rows
+      held-out cells: [['imu_gyro_bias', 3], ['wheel_bias', 3]]
+
+**Input width lands exactly where `RELIABILITY_MODEL_DESIGN.md` §2.2 predicts**
+— 64 for `ekf_local`/`int` and 95 for `ekf_global`/`int` — derived from the
+manifests, never counted by hand. The two signal-only variants come out at 56
+and 83.
+
+Beyond the plan as written:
+
+- **The split policy needed a default, and the plan only said "designated
+  cells".** Default is now: hold out the **highest** magnitude of every swept
+  family, plus every compound run. Extrapolating past the largest fault seen
+  in training is the harder question and keeps every family in training at its
+  lower levels. `--heldout-cell wheel_bias:2` overrides. A family with only one
+  observed level is never held out — that would silently convert an
+  unseen-magnitude test into an unseen-*type* test.
+- **A separate loss mask is emitted**, `label_mask_<sensor>`, distinct from
+  §2.4's `present_<sensor>`. T8 already calls for keeping them apart; the
+  assembler is where the distinction has to be materialized, because a sensor
+  can be present in the features and still have a NaN label.
+- **Rows carry their scenario metadata** (`run_id`, `motion_pattern`,
+  `fault_family`, `fault_magnitude_level`, `compound`, `seed`, `onset_stamp`,
+  `t_rel`). `onset_stamp` comes from `applied_schedule`'s `t_applied_abs`, not
+  from the `fault_*__active` columns, per §4.3 — T10 measures latency against
+  it and would otherwise inherit `fault_web`'s ±1 s quantization.
+- **`diag_*` and `excluded_raw_cov_*` are dropped by default**
+  (`--keep-analysis-columns` keeps them). They are never features either way,
+  but a file that does not contain the cheat cannot leak it.
+- **A missing `run_config["r_base_model"]` is normalized to `"constant"`,
+  not rejected.** The key was added to the manifest by the same change that
+  introduced the conditioned model, so its absence *means* the constants were
+  used. Rejecting would have made the pre-calibration clean baselines
+  unusable; a genuine mix of denominators still fails.
+
+**One finding about the data on disk, not about the code.** Only
+`ekf_local`/`int` currently assembles across all 16 runs. `ekf_local`/`noint`
+is refused because it is a **genuine** mix: the six `straight` runs added in
+T5's second pass were exported with the conditioned `R_base`, while the six
+`figure8` pilot runs and the four clean baselines still carry their
+pre-calibration `noint` export. Both `ekf_global` variants assemble but are
+uniformly constant-denominator, which is the §5.2 gap T5 already recorded.
+Re-exporting those ten bags in the `noint` variant is cheap (no re-collection)
+and is worth folding into T6's unattended time.
+
+**`colcon test` was reporting a green "Ran 0 tests" for both packages.**
+Neither `setup.py` declared `tests_require=['pytest']`, so colcon fell back to
+`setup.py test` — unittest discovery, which finds nothing in a pytest suite and
+exits OK. Every `colcon test` claim in §6 was therefore vacuous, while the same
+tests passed under a direct `pytest`. One line in each `setup.py`; `colcon test`
+now runs 60 tests in `aiasf_dataset` and 30 in `aiasf_scenarios`.
+
+**One path still unexercised by real data.** Across all 16 runs, wheel and IMU
+emit rows at exactly the same ticks — presence rate 1.0 for both sensors, zero
+NaN feature cells filled — so §2.1's `run001` observation holds matrix-wide.
+The zero-fill/presence-bit path is therefore covered only by tests until the
+matrix's dropout families are collected in T6.
 
 ### T8 — MLP + trainer *(ready now, ~2 days)*
 
@@ -750,15 +828,34 @@ time from raw sensor data, so no re-collection is implied by any choice here.
 | T4 | `run_matrix --dry-run` expands 54 + 10 runs and validates every parameter name and value type against `fault_web.SCHEMA`. `colcon test` asserts the counts, the held-out flags and seed stability under filtering. |
 | T5 | The five pilot gates in §4 — magnitude monotonicity being the decisive one. Automated as `ros2 run aiasf_scenarios check_pilot` (gates 1–4). **2026-09-11: all gates pass on `wheel_bias × straight`; 2 and 3 fail on `figure8` (§5.3).** |
 | §5.2 | `calibrate_r_base` reports the clean-run median label per component; 1.0 means calibrated. Cross-check by motion — the `straight`/`figure8` gap is the number that matters (1160× → 1.1×). 25 `aiasf_dataset` tests, including calibration across the full 14-order dynamic range. |
-| T7 | `colcon test --packages-select aiasf_dataset` — pivot, presence-bit, leakage and standardization tests, alongside the 6 existing `test_label_computation` tests. |
+| T7 | `colcon test --packages-select aiasf_dataset` — pivot, presence-bit, leakage and standardization tests, alongside the existing label/`R_base` tests: **60 pass 2026-09-11**. On real data: `assemble_dataset --ekf ekf_local --variant int` over the 16 recorded runs gives `input_dim` 64 (95 for `ekf_global`), disjoint split `run_id`s, and no held-out cell in `train.csv`. |
 | T8 | `pytest` in the `aiasf_model` venv — shape, masked loss, overfit-10-batches. |
 | T9 | Beats a predict-the-train-median baseline on held-out runs; the with/without-filter-internals pair is comparable (`PROJECT_PLAN.md` §7 Q4). |
-| End to end | `run_matrix` → `export_bag_to_csv` → `assemble_dataset` → `train.py` with no manual step between them. |
+| End to end | `run_matrix` → `export_bag_to_csv` → `assemble_dataset` → `train.py` with no manual step between them. **First three links verified 2026-09-11**; `train.py` is T8. |
 
 ---
 
 ## Changelog
 
+- **2026-09-11 (third pass)** — Also fixed a silent verification hole: neither
+  package declared `tests_require=['pytest']`, so `colcon test` ran unittest
+  discovery, found nothing, and reported OK. Every `colcon test` row in §6 was
+  vacuous until now; it runs 60 + 30 tests today. T7 built: `aiasf_dataset/assemble.py`,
+  `splits.py`, `standardize.py` and an `assemble_dataset` console script, with
+  35 new tests. Pivot to one row per tick, presence bits with zero-fill (labels
+  left NaN so the masked loss drops the head), schema reconciliation that
+  refuses to mix the two Decision-2 variants or the two `R_base` denominators,
+  a run-level split holding out the highest magnitude of every family plus all
+  compound runs, and μ/σ fitted on train rows only. Input width comes out at
+  §2.2's 64 (`ekf_local`/`int`) and 95 (`ekf_global`/`int`), derived from the
+  manifests. **Pilot gate 5 now passes**, so all five T5 gates are green. Two
+  things the plan did not anticipate: the split needed a *default* held-out
+  policy (and a rule against holding out a family's only level, which would
+  quietly turn an unseen-magnitude test into an unseen-type one), and a
+  manifest predating `r_base_model` has to be read as `constant` rather than
+  refused. Surfaced one data-state problem: `ekf_local`/`noint` on disk is a
+  genuine mix of calibrated and pre-calibration exports and is refused until
+  those ten bags are re-exported.
 - **2026-09-11 (second pass)** — §5 resolved. `R_base` is now a
   motion-conditioned, per-component measurement model
   (`aiasf_dataset/r_base_model.py`, `calibrate_r_base --model-out`,

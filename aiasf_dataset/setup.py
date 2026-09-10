@@ -12,6 +12,10 @@ setup(
         ('share/' + package_name, ['package.xml']),
     ],
     install_requires=['setuptools'],
+    # Without this colcon falls back to `setup.py test` (unittest), which
+    # discovers nothing here and reports a green "Ran 0 tests" — a
+    # verification step that verifies nothing.
+    tests_require=['pytest'],
     zip_safe=True,
     maintainer='akr',
     maintainer_email='akr.workspace@gmail.com',
@@ -21,6 +25,7 @@ setup(
         'console_scripts': [
             'export_bag_to_csv = aiasf_dataset.export_run:main',
             'calibrate_r_base = aiasf_dataset.calibrate_r_base:main',
+            'assemble_dataset = aiasf_dataset.assemble:main',
         ],
     },
 )

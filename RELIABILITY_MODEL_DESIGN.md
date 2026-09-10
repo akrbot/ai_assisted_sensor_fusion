@@ -317,7 +317,8 @@ before any training code is written.
 1. Settle Decision 1 (§7).
 2. **Dataset assembler** — pivot (§2.1), concatenate runs, run-level split
    (§4.3), persist `μ`/`σ` and the resolved feature/label column lists.
-   Listed as not-yet-built in `aiasf_dataset/README.md` §7.
+   **Built 2026-09-11** as `aiasf_dataset/assemble.py` + `splits.py` +
+   `standardize.py`; usage in `aiasf_dataset/README.md` §7.
 3. **MLP baseline** — this document.
 4. Offline eval: detection latency, FPR, weight calibration, generalization to
    unseen fault magnitudes (`PROJECT_PLAN.md` §5 Phase 2).

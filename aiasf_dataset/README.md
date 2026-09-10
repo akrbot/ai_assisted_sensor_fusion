@@ -3,8 +3,9 @@
 Turns one recorded rosbag into one training-ready CSV of windowed sensor
 features + error-derived reliability labels, for the adaptive-R reliability
 model described in `PROJECT_PLAN.md` (§9/§10). This is Phase 1's dataset
-pipeline — there is no automated scenario runner yet, so bags are recorded
-**manually**: drive the robot, optionally inject a fault, stop, export.
+pipeline: `aiasf_scenarios` records the bags, this package exports each one
+(§4) and assembles many of them into a split, standardized dataset (§7).
+Bags can still be recorded by hand (§3) when you want a one-off.
 
 ---
 
@@ -15,7 +16,8 @@ pipeline — there is no automated scenario runner yet, so bags are recorded
   in-process, offline, by replaying the EKF against your bag.
 - **`aiasf_dataset`** (this package) reads a bag, computes ground-truth-based
   error labels, builds windowed features, and writes one CSV + a manifest
-  describing which columns are which.
+  describing which columns are which — then `assemble_dataset` turns many of
+  those CSVs into one pivoted, split, standardized dataset (§7).
 
 ---
 
@@ -196,10 +198,10 @@ One row per `(tick, sensor_id)` — `sensor_id` is `odom0` (wheel), `imu0`, or
   evaluation by fault type/magnitude. Not a training feature.
 - **`identifiers`** — `tick`, `stamp`, `sensor_id`.
 
-**Before training on multiple runs**, pivot on `sensor_id` if you need one
-row per tick with all sensors side by side — the exporter deliberately keeps
-one-row-per-sensor here; combining runs and reshaping is the (not yet built)
-dataset-assembler stage.
+**Before training on multiple runs**, pivot on `sensor_id` so each tick has
+all sensors side by side — the exporter deliberately keeps one-row-per-sensor
+here. Combining runs and reshaping is the assembler's job (§7); don't do it by
+hand.
 
 ---
 
@@ -219,17 +221,62 @@ Quick checks worth doing on any new CSV before trusting it:
 
 ---
 
-## 7. Known limitations (by design, for now)
+## 7. Assembling many runs into a dataset
 
-- **No scenario runner** — bags are recorded by hand. Automating drive
-  patterns + timed fault schedules + bag recording is future work.
-  Planned as `aiasf_scenarios` in `MVP_EXECUTION_PLAN.md` §4 (T1–T4); note
-  that `/fault_state` only exists while `fault_web` is running, so the runner
-  must launch it.
-- **No dataset assembler** — concatenating many run-CSVs into one
-  train/test split (with whole-scenario leakage checks) isn't built yet.
-  Planned as `assemble.py`/`splits.py`/`standardize.py` in this package,
-  `MVP_EXECUTION_PLAN.md` §4 (T7). It does **not** gate data collection.
+```bash
+ros2 run aiasf_dataset assemble_dataset \
+    --datasets ~/datasets --bags ~/bags \
+    --ekf ekf_local --variant int \
+    --out ~/datasets/assembled/ekf_local__int
+```
+
+It discovers every `<run_id>__<ekf>__<int|noint>.csv` of the chosen pair,
+reads each one's manifest and the originating bag's `scenario.json`, and
+writes `train/val/test.csv`, `splits.json`, `standardization.json` and
+`dataset_manifest.json`.
+
+**What it does, and why each step is not optional:**
+
+| Step | Why |
+|---|---|
+| Pivot to one row per tick | The model needs every sensor at once. Done by splitting on `sensor_id`, **not** `df.pivot` — feature columns are already sensor-prefixed, so pivoting would double-prefix them. |
+| De-duplicate `xcheck_*` / `fault_*` | They are properties of the tick, already copied onto every sensor's row. Suffixing them per sensor would invent columns. |
+| `present_<sensor>` bit + zero-fill | A dropout longer than the 4.0 s window means no row at all for that sensor. Zero-filled, never imputed; its **label stays NaN** so the masked loss drops that head instead of training it towards a fabricated zero. |
+| Identical feature schema across runs | A difference is an export bug, not data, so it fails loudly. Only `fault_*` may differ (it depends on which injectors `fault_web` saw online) and is unioned. |
+| One `include_filter_internals`, one `r_base_model` | The first changes the input width; the second changes what the target *means*. Mixing either is refused. |
+| Split by whole `run_id` | Consecutive ticks share ~95 % of their window, so a row-wise split makes the test score a training score. |
+| Test = designated cells + all compound runs | `PROJECT_PLAN.md` §6 asks for unseen fault types *and magnitudes*, not unseen time. Default: the highest magnitude of every swept family. Override with `--heldout-cell wheel_bias:2`, repeatable. |
+| μ/σ from train rows only | Fitting over everything leaks the test runs' scale. `present_*` is excluded (already 0/1) and `σ == 0 → 1.0` (gap/stuck flags never move on a healthy run). |
+
+The split CSVs stay in **raw units** so they remain inspectable;
+`standardization.json` travels next to them and the trainer applies it at load
+time — an EKF at inference must apply the identical transform
+(`RELIABILITY_MODEL_DESIGN.md` §2.5).
+
+`dataset_manifest.json` carries the resolved `feature_columns`,
+`label_columns` (`log_label_R_win_<sensor>`) and `mask_columns`, plus
+`input_dim`. **The model derives its input width from this file, never from a
+constant** (§2.2). Sanity check: `ekf_local`/`int` gives 64,
+`ekf_global`/`int` gives 95.
+
+`--format parquet` needs `pyarrow` or `fastparquet`, neither of which is
+installed here; the default CSV output needs nothing new.
+
+---
+
+## 8. Known limitations (by design, for now)
+
+- **Assembler input must be re-exported after an `R_base` change.** The
+  assembler refuses to mix denominators, which is the point — but it means a
+  stale `<run>__<ekf>__<variant>.csv` from before `--r-base-model` blocks the
+  whole set until that bag is re-exported. As of 2026-09-11 only
+  `ekf_local`/`int` is coherent across all 16 recorded runs; `ekf_local`/
+  `noint` and both `ekf_global` variants still carry pre-calibration exports
+  for some runs.
+- **No `ekf_global` `R_base` model** — `calibrate_r_base` has only been fitted
+  for `ekf_local`, so global exports fall back to the per-category constants
+  and their labels encode yaw rate rather than sensor health
+  (`MVP_EXECUTION_PLAN.md` §5.1).
 - **Cross-sensor consistency** currently only covers odom-yaw-rate vs
   gyro-z. Accel-vs-odom and odom-vs-GPS consistency checks are designed
   (see `PROJECT_PLAN.md` §2.4/§9.2) but not wired into the exporter yet.
