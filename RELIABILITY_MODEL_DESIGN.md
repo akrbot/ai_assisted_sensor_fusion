@@ -308,6 +308,12 @@ before any training code is written.
 
 ## 9. Build order
 
+> **Sequencing, dependencies and task breakdown: `MVP_EXECUTION_PLAN.md`.**
+> Note the correction recorded there: step 2 does *not* gate data collection.
+> The assembler consumes the exporter's frozen CSV schema, so it is parallel
+> work — what actually gates collection is the not-yet-built **scenario
+> runner** (`PROJECT_PLAN.md` §10.5).
+
 1. Settle Decision 1 (§7).
 2. **Dataset assembler** — pivot (§2.1), concatenate runs, run-level split
    (§4.3), persist `μ`/`σ` and the resolved feature/label column lists.
@@ -322,6 +328,12 @@ before any training code is written.
 
 ## Changelog
 
+- **2026-09-10** — Added `MVP_EXECUTION_PLAN.md` and pointed §9 at it. It
+  corrects the build order's implied dependency (the assembler is parallel to
+  data collection, not upstream of it) and flags that `R_base` is currently
+  running on `ekf_replay.py`'s hardcoded fallbacks — the likely explanation for
+  §6.1's median ~156× nominal and §3.2's 77.6 %-at-floor, which §6.1 already
+  marked as needing a re-check.
 - **2026-09-10** — Resolved Decision 2 (config flag, train both). Added
   `export_run.py --include-filter-internals`/`--no-include-filter-internals`
   (threads through to `SlidingWindowFeaturizer.features_at`'s `held_nu` arg),

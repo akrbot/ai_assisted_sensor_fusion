@@ -6,7 +6,7 @@
 > Update this file whenever the plan, methods, or constraints change. Date every
 > significant change in the Changelog at the bottom.
 >
-> **Last updated:** 2026-09-08
+> **Last updated:** 2026-09-10
 
 ---
 
@@ -169,6 +169,9 @@ Keep this a tunable, comparable component.
 ### Phase 1 — Dataset generation *(the linchpin)*
 > **Detailed design: see Section 9 (Data Collection Pipeline).** The decisions
 > below (I/O contract, ground-truth definition, recording format) are pinned there.
+> **Execution plan (task breakdown, dependencies, scope decisions):
+> `MVP_EXECUTION_PLAN.md` (2026-09-10)** — the scenario runner, the matrix
+> spec, and the pilot-before-full-matrix gate.
 - [ ] Define a scenario matrix: motion patterns (straight, turns, figure-8,
       stop-go) × fault types × magnitudes × onset times × single/compound faults.
       **MVP scope (§7A.4):** 2 motion patterns × single-fault-type-at-a-time ×
@@ -515,6 +518,21 @@ features we must surface them:
 ---
 
 ## 9. Changelog
+- **2026-09-10** — Added `MVP_EXECUTION_PLAN.md`: the sequencing plan for
+  Phase 1 + Phase 2 (task breakdown, dependency graph, scope decisions,
+  verification). Corrected an assumed dependency — the dataset assembler does
+  *not* gate data collection, since the exporter's CSV schema is already
+  frozen; what gates collection is the not-yet-built scenario runner (§10.5).
+  Locked three scope decisions: record GPS but inject wheel+IMU faults only,
+  relaunch the full stack per run (per `FAULT_INJECTION.md` §8, drift bias
+  clears only on injector restart), and gate the full matrix behind a 6-run
+  pilot. Recorded three findings from the code audit that affect §6's
+  "fixed seeds" and "detection latency" requirements: the fault injectors call
+  an unseeded module-global `random`; `/fault_state` is published only while
+  `fault_web` runs (hence `run001`'s empty fault-state group); and
+  `ekf_replay.default_covariances` silently falls back to hardcoded `R_base`
+  values because neither EKF YAML declares `default_*_cov`. No source code
+  changed — planning only.
 - **2026-09-10** — Added `RELIABILITY_MODEL_DESIGN.md`: the Phase 2 MLP
   baseline design (input contract incl. the per-tick pivot, per-sensor
   `log R̂` heads over a shared trunk, masked-Huber loss, inference→`R_eff`

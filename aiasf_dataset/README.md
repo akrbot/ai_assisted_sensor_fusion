@@ -223,8 +223,13 @@ Quick checks worth doing on any new CSV before trusting it:
 
 - **No scenario runner** — bags are recorded by hand. Automating drive
   patterns + timed fault schedules + bag recording is future work.
+  Planned as `aiasf_scenarios` in `MVP_EXECUTION_PLAN.md` §4 (T1–T4); note
+  that `/fault_state` only exists while `fault_web` is running, so the runner
+  must launch it.
 - **No dataset assembler** — concatenating many run-CSVs into one
   train/test split (with whole-scenario leakage checks) isn't built yet.
+  Planned as `assemble.py`/`splits.py`/`standardize.py` in this package,
+  `MVP_EXECUTION_PLAN.md` §4 (T7). It does **not** gate data collection.
 - **Cross-sensor consistency** currently only covers odom-yaw-rate vs
   gyro-z. Accel-vs-odom and odom-vs-GPS consistency checks are designed
   (see `PROJECT_PLAN.md` §2.4/§9.2) but not wired into the exporter yet.
