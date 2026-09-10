@@ -8,6 +8,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -22,6 +23,20 @@ def generate_launch_description():
 
     # Which world file (from husky_bringup/worlds/) to load.
     world_file = LaunchConfiguration('world_file')
+
+    # Run gzclient alongside gzserver. The scripted scenario runner drives the
+    # matrix headless (gui:=false) — across ~60 runs the GUI is pure overhead.
+    gui = LaunchConfiguration('gui')
+
+    # RNG seed for the three fault injectors' noise/spike/drop draws.
+    # -1 (default) leaves `random` unseeded, i.e. the historical behaviour.
+    # Declared as an int-typed ParameterValue because a bare LaunchConfiguration
+    # substitution would arrive at the node as a string and fail the int
+    # parameter declaration in seeding.apply_seed.
+    # NOTE: this seeds only the injectors. Gazebo's own IMU/GPS sensor noise
+    # comes from Gazebo's internal RNG (gzserver --seed) and is NOT covered —
+    # see husky_sensor_sim/seeding.py for what this does and does not promise.
+    seed = ParameterValue(LaunchConfiguration('seed'), value_type=int)
 
     desc_share       = get_package_share_directory(desc_pkg)
     bringup_share    = get_package_share_directory(bringup_pkg)
@@ -62,7 +77,7 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(get_package_share_directory('gazebo_ros'),
                          'launch', 'gazebo.launch.py')),
-        launch_arguments={'world': world}.items()
+        launch_arguments={'world': world, 'gui': gui}.items()
     )
 
     # Spawn husky into the simulation
@@ -105,7 +120,7 @@ def generate_launch_description():
         executable='noisy_wheel_odom',
         name='noisy_wheel_odom',
         output='screen',
-        parameters=[encoder_fault_config, {'use_sim_time': True}],
+        parameters=[encoder_fault_config, {'use_sim_time': True, 'seed': seed}],
     )
 
     # IMU fault injector — passes /imu/data through with configurable faults,
@@ -116,7 +131,7 @@ def generate_launch_description():
         executable='imu_fault_injector',
         name='imu_fault_injector',
         output='screen',
-        parameters=[imu_fault_config, {'use_sim_time': True}],
+        parameters=[imu_fault_config, {'use_sim_time': True, 'seed': seed}],
     )
 
     # GPS fault injector — passes /gps/fix through with configurable faults,
@@ -127,7 +142,7 @@ def generate_launch_description():
         executable='gps_fault_injector',
         name='gps_fault_injector',
         output='screen',
-        parameters=[gps_fault_config, {'use_sim_time': True}],
+        parameters=[gps_fault_config, {'use_sim_time': True, 'seed': seed}],
     )
 
     # ENU→map yaw applied by gps_odom. The Gazebo GPS sensor reports lat/lon
@@ -207,6 +222,13 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'world_file', default_value='empty.world',
             description='World file name (from husky_bringup/worlds/) to load.'),
+        DeclareLaunchArgument(
+            'gui', default_value='true',
+            description='Run gzclient. Set false for headless batch runs.'),
+        DeclareLaunchArgument(
+            'seed', default_value='-1',
+            description='RNG seed for the fault injectors (-1 = unseeded). '
+                        'Seeds the injectors only, not Gazebo sensor noise.'),
         rsp,
         gazebo,
         spawn_entity,

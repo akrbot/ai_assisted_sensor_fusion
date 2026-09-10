@@ -54,6 +54,7 @@ from sensor_msgs.msg import NavSatFix
 from husky_sensor_sim.gps_fault_model import (
     GpsFaultModel, AXIS_NAMES, _M_PER_DEG_LAT, _m_per_deg_lon,
 )
+from husky_sensor_sim.seeding import apply_seed, seed_change_rejection
 
 # Covariance index for diagonal element [i, i] in a flattened 3×3 row-major matrix
 _DIAG = (0, 4, 8)
@@ -63,6 +64,9 @@ class GpsFaultInjectorNode(Node):
 
     def __init__(self) -> None:
         super().__init__('gps_fault_injector')
+
+        # Seed before any subscription exists (see seeding.py).
+        apply_seed(self)
 
         self.model = GpsFaultModel()
         self._last_stamp = None
@@ -103,6 +107,10 @@ class GpsFaultInjectorNode(Node):
         self.declare_parameter('horizontal.jump_probability',  0.0)
 
     def _on_param_change(self, params) -> SetParametersResult:
+        rejected = seed_change_rejection(self, params)
+        if rejected is not None:
+            return rejected
+
         for p in params:
             if '.' not in p.name:
                 if   p.name == 'enabled':

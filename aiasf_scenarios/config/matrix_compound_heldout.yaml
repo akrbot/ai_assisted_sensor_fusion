@@ -1,0 +1,55 @@
+# Held-out compound set — 10 EVAL-ONLY runs (MVP_EXECUTION_PLAN.md T4).
+#
+# Two simultaneous faults at magnitudes deliberately ABSENT from
+# matrix_mvp.yaml, with staggered onsets so each run has three regimes
+# (clean → single fault → compound) rather than one degenerate step.
+#
+# These runs must never enter training. Every spec here carries compound: true,
+# which is the membership flag T7's split reads (plan §4.3) — the assembler
+# holds the whole set out, so a run leaking in is a leakage bug, not a
+# judgement call.
+#
+#   ros2 run aiasf_scenarios run_matrix \
+#       --matrix $(ros2 pkg prefix aiasf_scenarios)/share/aiasf_scenarios/config/matrix_compound_heldout.yaml
+
+defaults:
+  duration_sec: 150.0
+  world_file: empty.world
+  motions: [straight, figure8]
+  seed_base: 7000
+
+compound:
+  # wheel bias between the 0.15 and 0.4 training levels; imu drift between
+  # 0.005 and 0.02.
+  - name: cmp_wheel_bias__imu_drift
+    stages:
+      - {t: 40.0, node: encoders, params: {rear_left.bias: 0.25}}
+      - {t: 80.0, node: imu, params: {gyro_z.drift_rate: 0.01}}
+
+  # scale just under the 1.3 level; gyro bias above the 0.0524 level.
+  - name: cmp_wheel_scale__imu_bias
+    stages:
+      - {t: 40.0, node: encoders, params: {rear_left.scale: 1.22}}
+      - {t: 85.0, node: imu, params: {gyro_z.bias: 0.03}}
+
+  # both noise families at unseen σ, IMU first — the reverse onset order from
+  # the rows above, so the model cannot learn "wheel always degrades first".
+  - name: cmp_imu_noise__wheel_noise
+    stages:
+      - {t: 45.0, node: imu, params: {gyro_x.noise_sigma: 0.09,
+                                      gyro_y.noise_sigma: 0.09,
+                                      gyro_z.noise_sigma: 0.09}}
+      - {t: 90.0, node: encoders, params: {rear_left.noise_sigma: 0.5}}
+
+  # a hard wheel failure (seen in training) combined with an unseen IMU
+  # magnitude: tests that a known failure mode does not mask a novel one.
+  - name: cmp_wheel_dropout__imu_bias
+    stages:
+      - {t: 50.0, node: encoders, params: {rear_left.failure_mode: dropout}}
+      - {t: 95.0, node: imu, params: {gyro_z.bias: 0.012}}
+
+  - name: cmp_imu_intermittent__wheel_bias
+    stages:
+      - {t: 40.0, node: imu, params: {failure_mode: intermittent,
+                                      intermittent_drop_prob: 0.45}}
+      - {t: 85.0, node: encoders, params: {rear_left.bias: 0.09}}

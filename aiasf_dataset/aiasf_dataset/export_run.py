@@ -25,6 +25,7 @@ from . import ekf_replay
 from . import fault_state as fault_state_mod
 from . import label_computation as lc
 from .csv_writer import write_run_csv
+from .r_base_model import RBaseModel
 from .feature_extraction import (
     RATE_HZ, WINDOW, STRIDE, build_timeline, zoh_resample, zoh_index,
     SlidingWindowFeaturizer,
@@ -112,7 +113,7 @@ def _sensor_definitions(params):
 
 def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
                 window_sec=4.0, stride_ticks=STRIDE, rate_hz=RATE_HZ,
-                include_filter_internals=True):
+                include_filter_internals=True, r_base_model=None):
     params = ekf_replay.load_ekf_params(ekf_yaml_path)
     covs = ekf_replay.default_covariances(params)
     sensors = _sensor_definitions(params)
@@ -155,7 +156,8 @@ def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
         for name, state_idx, r_base_cat in components:
             per_component[(sensor_id, name)] = {
                 'stamp': [], 'z': [], 'residual': [], 'nu': [],
-                'raw_cov': [], 'state_idx': state_idx, 'r_base_cat': r_base_cat,
+                'raw_cov': [], 'gt_vyaw': [],
+                'state_idx': state_idx, 'r_base_cat': r_base_cat,
             }
 
         for stamp, msg in resolved_sensor_msgs[s['topic']]:
@@ -180,10 +182,16 @@ def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
                 entry['residual'].append(lc.residual(z[j], H[j], x_true))
                 entry['nu'].append(float(record.nu[j]) if record is not None else float('nan'))
                 entry['raw_cov'].append(_raw_covariance_diag(msg, kind, state_idx))
+                # Ground-truth yaw rate at this residual's own timestamp — the
+                # conditioning variable for a motion-dependent R_base
+                # (r_base_model.py). Must be ground truth, not the measured
+                # rate: a yaw-rate fault would otherwise inflate its own
+                # denominator and partly cancel itself out of the label.
+                entry['gt_vyaw'].append(float(x_true[VYAW]))
 
     for key in per_component:
         entry = per_component[key]
-        for field in ('stamp', 'z', 'residual', 'nu', 'raw_cov'):
+        for field in ('stamp', 'z', 'residual', 'nu', 'raw_cov', 'gt_vyaw'):
             entry[field] = np.asarray(entry[field], dtype=float)
 
     # Common 50 Hz timeline spanning every stream that has data.
@@ -224,7 +232,7 @@ def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
                 held_z=held_z, dt=dt_since_last, idx=idx, held_nu=held_nu,
                 held_res=held_res, held_cov=held_cov,
                 r_base=covs[r_base_cat], raw_stamp=entry['stamp'],
-                raw_residual=entry['residual'],
+                raw_residual=entry['residual'], raw_gt_vyaw=entry['gt_vyaw'],
                 featurizer=SlidingWindowFeaturizer(
                     f'{sensor_name}_{name}', nominal_period, window=window),
             )
@@ -251,6 +259,21 @@ def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
                 hi_i = np.searchsorted(cr['raw_stamp'], t_hi, side='right')
                 window_residuals = cr['raw_residual'][lo_i:hi_i]
 
+                # Motion-conditioned R_base (r_base_model.py). Evaluated over
+                # the SAME window as the residual MSE it normalizes, so the
+                # ratio compares like with like; a constant here encodes yaw
+                # rate rather than sensor health (MVP_EXECUTION_PLAN.md §5.1).
+                window_gt_vyaw = cr['raw_gt_vyaw'][lo_i:hi_i]
+                omega_sq = (float(np.mean(window_gt_vyaw ** 2))
+                            if window_gt_vyaw.size else float('nan'))
+                component_key = f'{sensor_name}_{name}'
+                if r_base_model is not None and np.isfinite(omega_sq):
+                    r_base_win = r_base_model.evaluate(component_key, omega_sq)
+                else:
+                    r_base_win = cr['r_base']
+                row[f'diag_gt_yawrate_sq_{component_key}'] = omega_sq
+                row[f'diag_r_base_{component_key}'] = r_base_win
+
                 inst_res = cr['held_res'][k]
                 row[f'label_R_inst_{sensor_name}_{name}'] = (
                     lc.instantaneous_label(inst_res) if np.isfinite(inst_res) else float('nan'))
@@ -260,10 +283,10 @@ def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
                 var_diag, _ = lc.windowed_variance_diagnostic(window_residuals)
                 row[f'diag_var_{sensor_name}_{name}'] = var_diag
                 row[f'w_label_{sensor_name}_{name}'] = lc.reliability_weight_from_label(
-                    mse, cr['r_base'])
+                    mse, r_base_win)
 
                 if not missing:
-                    norm_sq_errors.extend((window_residuals ** 2) / cr['r_base'])
+                    norm_sq_errors.extend((window_residuals ** 2) / r_base_win)
 
             if not sensor_has_data:
                 continue
@@ -303,7 +326,16 @@ def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
 
     df = pd.DataFrame(rows)
     write_run_csv(df, out_path,
-                   run_config={'include_filter_internals': include_filter_internals})
+                   run_config={
+                       'include_filter_internals': include_filter_internals,
+                       # Which denominator the labels were computed against.
+                       # Mixing conditioned and constant-R_base runs in one
+                       # dataset would silently combine two different targets,
+                       # so the assembler (T7) must assert on this.
+                       'r_base_model': (r_base_model.to_dict()['kind']
+                                        if r_base_model is not None
+                                        else 'constant'),
+                   })
     return df
 
 
@@ -347,11 +379,19 @@ def main():
                          "--no-include-filter-internals to export the "
                          "signal-only variant kept for the clean novelty "
                          "claim (RELIABILITY_MODEL_DESIGN.md §7).")
+    p.add_argument('--r-base-model', default=None,
+                    help="JSON from `calibrate_r_base --model-out`: a "
+                         "motion-conditioned, per-component R_base. Without "
+                         "it labels use the per-category constants, which "
+                         "encode yaw rate rather than sensor health "
+                         "(MVP_EXECUTION_PLAN.md 5.1).")
     args = p.parse_args()
 
+    model = (RBaseModel.load(args.r_base_model)
+             if args.r_base_model else None)
     df = run_export(args.bag, args.out, args.ekf_config, args.robot_name,
                      args.window_sec, args.stride_ticks, args.rate_hz,
-                     args.include_filter_internals)
+                     args.include_filter_internals, model)
     print(f'wrote {len(df)} rows to {args.out} ({args.out}.manifest.json)')
 
 

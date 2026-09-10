@@ -20,6 +20,7 @@ setup(
     entry_points={
         'console_scripts': [
             'export_bag_to_csv = aiasf_dataset.export_run:main',
+            'calibrate_r_base = aiasf_dataset.calibrate_r_base:main',
         ],
     },
 )

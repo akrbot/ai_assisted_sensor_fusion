@@ -1,0 +1,92 @@
+# MVP training matrix — 54 runs (MVP_EXECUTION_PLAN.md T4, PROJECT_PLAN.md §7A.4
+# asks for 40–60). Two motion patterns × single-fault families × 3–4 magnitudes.
+#
+# Expand and inspect without running anything:
+#   ros2 run aiasf_scenarios run_matrix --dry-run
+#
+# The T5 pilot is a filtered subset of THIS file, not a separate matrix:
+#   ros2 run aiasf_scenarios run_matrix \
+#       --family wheel_bias --family imu_gyro_bias --motion figure8
+# Seeds are derived from run identity (matrix.py), so those 6 runs get the same
+# run_ids here as in the full sweep and T6 skips their bags as already recorded.
+#
+# Parameter names are validated against husky_sensor_sim.fault_web.SCHEMA at
+# expansion time — a typo fails before any sim starts, not 150 s later.
+
+defaults:
+  duration_sec: 150.0
+  # ~35 s of clean data after the 5 s idle and the 4 s window fill: enough for
+  # a false-positive measurement and a clean/faulted contrast within each run.
+  onset_sec: 40.0
+  world_file: empty.world
+  motions: [straight, figure8]
+  seed_base: 1000
+
+families:
+  # Clean baselines. Two seeds per motion, no injected fault. These carry the
+  # FPR measurement in T10 — the matrix is not complete without them.
+  - name: clean
+    kind: clean
+    repeats: 2
+
+  # ── wheel / encoder faults ────────────────────────────────────────────────
+  # Faults land on rear_left only: a single degraded encoder makes the wheels
+  # disagree, which is what drives the odometry heading error the labels see.
+  # A symmetric fault on all four would partly cancel in the odometry solution.
+  - name: wheel_bias            # rad/s added to the wheel's angular velocity
+    node: encoders
+    params: [rear_left.bias]
+    magnitudes: [0.05, 0.15, 0.4]
+
+  - name: wheel_scale           # multiplicative, e.g. a mis-set wheel radius
+    node: encoders
+    params: [rear_left.scale]
+    magnitudes: [1.05, 1.15, 1.3]
+
+  - name: wheel_noise           # rad/s σ of added Gaussian noise
+    node: encoders
+    params: [rear_left.noise_sigma]
+    magnitudes: [0.1, 0.3, 0.8]
+
+  # Hard failures. failure_mode is PER-WHEEL on the encoders, unlike the IMU
+  # and GPS injectors where it is global (fault_web.SCHEMA) — hence the prefix.
+  - name: wheel_failure
+    node: encoders
+    params: [rear_left.failure_mode]
+    magnitudes: [stuck, dropout]
+
+  # ── IMU faults ────────────────────────────────────────────────────────────
+  # gyro_z is the axis that matters for a ground robot's heading; x/y stay
+  # clean so the fault is localized rather than corrupting the whole IMU.
+  - name: imu_gyro_bias         # rad/s ≈ 0.5, 1.0, 3.0 deg/s
+    node: imu
+    params: [gyro_z.bias]
+    magnitudes: [0.0087, 0.0175, 0.0524]
+
+  - name: imu_gyro_drift        # rad/s per second — bias that accumulates
+    node: imu
+    params: [gyro_z.drift_rate]
+    magnitudes: [0.001, 0.005, 0.02]
+
+  # All three gyro axes together: broadband gyro noise is a whole-sensor
+  # degradation, not a per-axis one. (The plan's table wrote this as
+  # `gyro.noise_sigma`, which no injector declares — noise_sigma is per-AXIS;
+  # `gyro`/`accel` only carry the spike and saturation knobs.)
+  - name: imu_gyro_noise
+    node: imu
+    params: [gyro_x.noise_sigma, gyro_y.noise_sigma, gyro_z.noise_sigma]
+    magnitudes: [0.02, 0.05, 0.15]
+
+  # intermittent_drop_prob is inert unless failure_mode is 'intermittent'
+  # (fault_web._disabled_state), so extra_params is load-bearing here: without
+  # it this whole family would record as six clean runs.
+  - name: imu_intermittent
+    node: imu
+    params: [intermittent_drop_prob]
+    extra_params: {failure_mode: intermittent}
+    magnitudes: [0.1, 0.3, 0.6]
+
+  - name: imu_failure
+    node: imu
+    params: [failure_mode]
+    magnitudes: [stuck, dropout]

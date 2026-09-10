@@ -15,6 +15,10 @@ Outputs:
 Usage:
   ros2 launch husky_bringup sim_custom_ekf.launch.py
   ros2 launch husky_bringup sim_custom_ekf.launch.py plot:=true
+
+  # headless, seeded, for the scripted scenario runner (aiasf_scenarios)
+  ros2 launch husky_bringup sim_custom_ekf.launch.py \
+      world_file:=empty.world seed:=1234 gui:=false
 """
 
 import os
@@ -35,6 +39,16 @@ def generate_launch_description():
 
     plot = LaunchConfiguration('plot')
 
+    # Passed straight through to sim.launch.py, which declares and documents
+    # all three. They are re-declared here rather than left to the include
+    # because a launch argument is not inherited by the parent's CLI: without
+    # these, `sim_custom_ekf.launch.py gui:=false` fails as an unknown
+    # argument, and the scenario runner (aiasf_scenarios/run_scenario.py) has
+    # no way to drive a headless, seeded run.
+    world_file = LaunchConfiguration('world_file')
+    gui = LaunchConfiguration('gui')
+    seed = LaunchConfiguration('seed')
+
     path_plot_cfg = os.path.join(plotter_share, 'config', 'path_plot.yaml')
     error_plot_cfg = os.path.join(plotter_share, 'config', 'error_plot.yaml')
 
@@ -45,7 +59,12 @@ def generate_launch_description():
     sim = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(bringup_share, 'launch', 'sim.launch.py')),
-        launch_arguments={'use_robot_localization': 'false'}.items()
+        launch_arguments={
+            'use_robot_localization': 'false',
+            'world_file': world_file,
+            'gui': gui,
+            'seed': seed,
+        }.items()
     )
 
     # Custom local EKF — owns odom -> base_footprint.
@@ -87,6 +106,16 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'plot', default_value='false',
             description='Also start the path + error plotters.'),
+        DeclareLaunchArgument(
+            'world_file', default_value='empty.world',
+            description='World file name (from husky_bringup/worlds/) to load.'),
+        DeclareLaunchArgument(
+            'gui', default_value='true',
+            description='Run gzclient. Set false for headless batch runs.'),
+        DeclareLaunchArgument(
+            'seed', default_value='-1',
+            description='RNG seed for the fault injectors (-1 = unseeded). '
+                        'Seeds the injectors only, not Gazebo sensor noise.'),
         sim,
         ekf_local_custom,
         ekf_global_custom,

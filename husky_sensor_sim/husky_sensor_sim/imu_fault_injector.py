@@ -62,6 +62,7 @@ from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import Imu
 
 from husky_sensor_sim.imu_fault_model import ImuFaultModel, AXIS_NAMES, SENSOR_NAMES
+from husky_sensor_sim.seeding import apply_seed, seed_change_rejection
 
 # Covariance index for diagonal element [i, i] in a flattened 3×3 row-major matrix
 _DIAG = (0, 4, 8)
@@ -84,6 +85,9 @@ class ImuFaultInjectorNode(Node):
 
     def __init__(self) -> None:
         super().__init__('imu_fault_injector')
+
+        # Seed before any subscription exists (see seeding.py).
+        apply_seed(self)
 
         self.model = ImuFaultModel()
         self._last_stamp = None
@@ -127,6 +131,10 @@ class ImuFaultInjectorNode(Node):
                                    _SENSOR_DEFAULTS[sensor]['saturation_limit'])
 
     def _on_param_change(self, params) -> SetParametersResult:
+        rejected = seed_change_rejection(self, params)
+        if rejected is not None:
+            return rejected
+
         for p in params:
             if '.' not in p.name:
                 # Global parameters

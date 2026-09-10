@@ -39,6 +39,7 @@ from sensor_msgs.msg import JointState
 from nav_msgs.msg import Odometry
 
 from husky_sensor_sim.encoder_model import EncoderFaultModel
+from husky_sensor_sim.seeding import apply_seed, seed_change_rejection
 
 
 # ── Husky physical constants ──────────────────────────────────────────────────
@@ -59,6 +60,10 @@ class NoisyWheelOdomNode(Node):
 
     def __init__(self) -> None:
         super().__init__('noisy_wheel_odom')
+
+        # Seed before any subscription exists, so no callback can consume
+        # randomness ahead of it (see seeding.py).
+        apply_seed(self)
 
         # One fault model per encoder
         self.encoders: dict[str, EncoderFaultModel] = {
@@ -101,6 +106,10 @@ class NoisyWheelOdomNode(Node):
             self.declare_parameter(f'{name}.failure_mode',      'none')
 
     def _on_param_change(self, params) -> SetParametersResult:
+        rejected = seed_change_rejection(self, params)
+        if rejected is not None:
+            return rejected
+
         for p in params:
             parts = p.name.split('.', 1)
             if len(parts) != 2:

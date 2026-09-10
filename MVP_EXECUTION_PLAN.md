@@ -6,12 +6,13 @@
 > what order to build it in, what is genuinely parallel, and what is blocked on
 > what. Every dependency claim below was checked against the tree, not assumed.
 >
-> **Last updated:** 2026-09-10
+> **Last updated:** 2026-09-11
 
 Related: `PROJECT_PLAN.md` §7A.4 (MVP data-collection scope), §6 (evaluation
 protocol), Phase 1/Phase 2 checklists; `RELIABILITY_MODEL_DESIGN.md` §9 (build
 order), §2.1 (the pivot), §4.3 (split discipline); `aiasf_dataset/README.md` §7
-(known limitations); `husky_sensor_sim/FAULT_INJECTION.md` §8.
+(known limitations); `husky_sensor_sim/FAULT_INJECTION.md` §8 (dashboard),
+§9 (seeding).
 
 ---
 
@@ -33,10 +34,16 @@ produced by a **scripted, reproducible runner** — because §4.3 requires a
 run-level split with fixed seeds and known fault schedules, which hand-teleop
 cannot give.
 
-Nothing in this repo can produce those runs today. There is no nav2, no
-waypoint follower, no drive-pattern script, and no bag-recording automation
-anywhere in the tree; `PROJECT_PLAN.md` §10.5 and `aiasf_dataset/README.md` §7
-both list the scenario runner as not built.
+Nothing in this repo could produce those runs when this plan was written. There
+was no nav2, no waypoint follower, no drive-pattern script, and no
+bag-recording automation anywhere in the tree; `PROJECT_PLAN.md` §10.5 and
+`aiasf_dataset/README.md` §7 both list the scenario runner as not built.
+
+**Resolved 2026-09-11 (T2–T4).** `aiasf_scenarios` now produces the matrix with
+one resumable command — launch, drive, inject, record, tear down and export,
+per run, unattended. Six pilot bags exist alongside `run001`, each with a
+populated `fault_state` group and a `scenario.json`. What is *not* resolved is
+whether the resulting labels are usable: see T5 and §5.
 
 **Outcome this plan delivers:** a reproducible run matrix on disk, an assembled
 train/val/test dataset with frozen standardization, and a trained MLP baseline
@@ -78,13 +85,22 @@ assembler and model code all touch the same bytes.
 
 | Ready now (no blockers) | Blocked on the lane above | Blocked on data |
 |---|---|---|
-| **T1** injector seeding | T3 runner *(needs T2)* | **T9** train MLP *(needs T6+T7+T8)* |
-| **T2** scenario driver node | T4 matrix spec *(needs T3)* | T10 offline eval *(needs T9)* |
-| **T7** dataset assembler | **T5 pilot — 6 runs** *(needs T4, T7)* | |
-| **T8** MLP + trainer | **T6 full matrix** *(needs T5 green)* | |
+| ~~**T1** injector seeding~~ DONE | ~~T3 runner~~ DONE | **T9** train MLP *(needs T6+T7+T8)* |
+| ~~**T2** scenario driver node~~ DONE | ~~T4 matrix spec~~ DONE | T10 offline eval *(needs T9)* |
+| **T7** dataset assembler | **T5 pilot** — green on `straight` | |
+| **T8** MLP + trainer | **T6 full matrix** *(blocked on the §5.3 decision)* | |
+| ~~**§5** `R_base` constant~~ RESOLVED (§5.2) | **§5.3** motion/fault pairing — a decision, not a task | |
 
 Three lanes run concurrently. One person can interleave them because T6 is
 mostly unattended sim time.
+
+**Status 2026-09-11:** the collection lane (T1–T4) is built and exercised, and
+the label normalization that blocked T5 is fixed (§5.2: motion-conditioned
+`R_base`, clean-run motion gap 1160× → 1.1×). T5 now passes every gate on
+`straight` with clean four-order magnitude separation, and fails on `figure8`
+for a physical reason — skid-steer slip (§5.3). What stands between here and T6
+is one design decision about which motion to pair with which fault family, not
+more code. T7 and T8 remain genuinely unblocked.
 
 ### 2.2 The one real coupling
 
@@ -109,23 +125,32 @@ agreed before T5 — not before T2. It is written once and consumed by both side
 
 ## 4. Tasks
 
-### T1 — Deterministic seeding *(ready now, ~1 h)*
+### T1 — Deterministic seeding — **DONE 2026-09-10**
 
-`husky_sensor_sim/husky_sensor_sim/{encoder,imu_fault,gps_fault}_model.py` all
-call the **module-global, unseeded** `random` (`encoder_model.py:61,63-64`;
-`imu_fault_model.py:38,73-74,131`; `gps_fault_model.py:47,83-84,94-95,139`).
-§4.3's "fixed seeds, reported" is not achievable as the code stands.
+All three fault models drew randomness from the **module-global, unseeded**
+`random` (`encoder_model.py:61,63-64`; `imu_fault_model.py:38,73-74,131`;
+`gps_fault_model.py:47,83-84,94-95,139`), which made §4.3's "fixed seeds,
+reported" unachievable — there was no seed value anywhere to record.
 
-- Declare a `seed` int param (default `-1` = unseeded) in each of the three
-  injector nodes, next to the existing `_declare_params` /
-  `_declare_encoder_params` blocks, and call `random.seed(seed)` once at node
-  init when `seed >= 0`. Each injector is its own process, so module-global
-  seeding is per-process and deterministic — no refactor of the model classes.
-- Thread `seed` through `sim.launch.py`'s three injector `Node(...)` blocks
-  (`sim.launch.py:103-131`) as a new `DeclareLaunchArgument`.
-- Add a `gui` launch arg to `sim.launch.py`, forwarded to `gazebo.launch.py`
-  (`sim.launch.py:61-67`), default `'true'`. The matrix runs headless; across
-  60 runs this is the difference between usable and painful.
+Each injector is its own process, so seeding the process-global `random` once at
+node init is sufficient and per-node independent; the fault model classes did not
+need to carry their own `random.Random` instances. Default stays `-1` (unseeded),
+so interactive and dashboard use is unchanged.
+
+**As built.** A shared `husky_sensor_sim/seeding.py` carries `apply_seed` and
+`seed_change_rejection`, called from all three injector `__init__`s (before any
+subscription exists, so no callback can consume randomness ahead of the seed)
+and from their `_on_param_change` handlers. `seed:=<n>` is threaded through
+`sim.launch.py` and all three standalone injector launch files as an int-typed
+`ParameterValue` — a bare `LaunchConfiguration` arrives as a string and fails
+the int declaration. `gui:=false` added to `sim.launch.py` and forwarded to
+`gazebo.launch.py`. Documented as `FAULT_INJECTION.md` §9; 5 regression tests in
+`husky_sensor_sim/test/test_seeding.py`.
+
+One decision not anticipated when this task was written: a runtime
+`ros2 param set … seed` is **rejected**, not ignored. Ignoring it would leave
+`ros2 param get seed` reporting a number that never seeded anything — actively
+misleading, since that value gets copied into `scenario.json` (T3).
 
 **Honest limit — document, do not fix.** The Gazebo IMU and GPS sensor plugins
 add their *own* Gaussian noise (`husky_description/urdf/imu.xacro:44-93`),
@@ -135,7 +160,7 @@ noise is reproducible only if `gzserver --seed` is also threaded through. Treat
 it as an uncontrolled variable otherwise, rather than claiming bit-exact
 reproducibility we do not have.
 
-### T2 — Scenario driver node *(ready now, ~1 day)*
+### T2 — Scenario driver node — **DONE 2026-09-11**
 
 New ament_python package `aiasf_scenarios`, mirroring `aiasf_dataset`'s layout
 (`setup.py` + `resource/` + `package.xml` + `test/`). Console scripts:
@@ -167,7 +192,24 @@ When authoring fault specs, note that encoder `failure_mode` is **per-wheel**
 (`rear_left.failure_mode`), unlike the IMU and GPS injectors where it is global
 — a "wheel dropout" scenario has to name which wheels.
 
-### T3 — Run orchestrator *(needs T2, ~1 day)*
+**As built.** `aiasf_scenarios/` created as planned. Motion patterns live in a
+pure `motion.py` (elapsed sim seconds → `(v, ω)`, no clock, no feedback, no
+RNG) so they are unit-testable without a sim; `straight` is an 8-segment,
+20 s linear-interpolation cycle. Timers run on the node clock, which is the sim
+clock under `use_sim_time`, so the motion is sampled at fixed *sim*-time
+intervals rather than at whatever rate Gazebo happens to run.
+
+`spec.py` validates every fault spec against `fault_web.SCHEMA` and coerces
+values to the declared type. This turned out to matter more than "avoid a
+typo": a `SetParameters` call on an undeclared name does **not** raise — it
+returns `successful=False` in a response nobody awaits — and rcl rejects an
+INTEGER assignment to a DOUBLE parameter, which is what YAML's `1` for a
+`scale` of `1.0` produces. Either way the run completes looking perfectly
+healthy while containing no fault. The driver now treats a rejected
+`SetParameters` as a **failed run**, and refuses to start at all if
+`use_sim_time` is false.
+
+### T3 — Run orchestrator — **DONE 2026-09-11**
 
 `aiasf_scenarios/run_scenario.py` — one run, start to finalized bag:
 
@@ -192,6 +234,38 @@ When authoring fault specs, note that encoder `failure_mode` is **per-wheel**
 `run_matrix.py` — iterate a matrix YAML, call `run_scenario` per row, skip runs
 whose bag already exists (resumable), append to a run log, print a summary.
 
+**As built,** with four corrections the plan did not anticipate:
+
+1. **`sim_custom_ekf.launch.py` did not accept the arguments step 1 assumes.**
+   It declared only `plot`, and hardcoded `use_robot_localization:=false`. T1
+   added `seed:=`/`gui:=` to `sim.launch.py`, but a launch argument is not
+   inherited by an including file's CLI, so `gui:=false` failed as an unknown
+   argument. `world_file`, `gui` and `seed` are now declared there and
+   forwarded to the include.
+2. **Readiness uses a fresh ROS context per check** (`readiness.py`). A context
+   reused across runs keeps the previous run's discovery graph, so the *dead*
+   injectors of run N−1 still look reachable at the start of run N — the gate
+   passes instantly and the driver writes parameters into nothing. The clock
+   gate also requires two *increasing* samples, not merely a non-zero one: a
+   paused Gazebo publishes a constant `/clock` quite happily.
+3. **A fourth gate was needed** — wait until the recorder has actually
+   subscribed to all five topics. `ros2 bag record` returning is not the same
+   as it being attached, and the pre-onset segment is what T10's false-positive
+   rate is measured on.
+4. **`gzserver` detection must match the executable name, not the command
+   line.** `pgrep -f 'gz(server|client)'` also matches any shell, editor or log
+   tail whose arguments mention gzserver — observed live during development,
+   where it matched the invoking shell. These PIDs get SIGKILLed on teardown,
+   so a false positive kills a bystander. Now `pgrep -x`, with our own PID
+   excluded.
+
+Also as built, beyond the plan: `run_scenario` **exports each bag after
+recording it**, four ways — `{ekf_local, ekf_global} × {with, without filter
+internals}` — so T6 is genuinely one command and §6's "no manual step between
+them" holds from `run_matrix` through to the CSVs. A bag from a run that died
+before finalizing is moved aside as `<run_id>.partial-<timestamp>` rather than
+blocking the retry, since rosbag2 refuses to write into an existing directory.
+
 #### 4.3 `scenario.json` — the contract with T7
 
 Minimum fields:
@@ -213,7 +287,7 @@ reference for detection-latency measurement. `fault_web` polls parameters at
 `/fault_state` is quantized to roughly ±1 s. Fine for stratification, too coarse
 for latency.
 
-### T4 — Matrix specification *(needs T3, ~2 h)*
+### T4 — Matrix specification — **DONE 2026-09-11**
 
 `aiasf_scenarios/config/matrix_mvp.yaml`. Target ~54 runs, inside §7A.4's 40–60
 band:
@@ -239,7 +313,33 @@ Every run: 150 s duration, fault onset at t = 40 s. That leaves ~35 s of clean
 post-window-fill data before onset, giving both a false-positive measurement
 window and a clean/faulted contrast **within** each run.
 
-### T5 — Pilot: 6 runs end to end *(needs T4 + T7, ~½ day)*
+**As built** — 54 runs exactly, as targeted, with two corrections to the table
+above:
+
+- **`gyro.noise_sigma` does not exist.** `noise_sigma` is declared per *axis*
+  (`gyro_x` … `accel_z`); the `gyro`/`accel` scopes carry only the spike and
+  saturation knobs (`imu_fault_injector.py:118-130`). Built as
+  `gyro_{x,y,z}.noise_sigma` moved together, which is also the more meaningful
+  fault — broadband gyro noise is a whole-sensor degradation, not a per-axis
+  one.
+- **The imu intermittent family needs `failure_mode: intermittent` alongside
+  the probability.** `intermittent_drop_prob` is inert unless the mode is set
+  (`fault_web._disabled_state`), so as literally specified that family would
+  have recorded six clean runs *labeled as faulted* — poison in the training
+  set rather than a missing row. The matrix format grew an `extra_params` field
+  for this, and a regression test asserts it.
+
+The matrix declares **families, not runs** — one parameter (or a set moved
+together) swept over magnitudes and crossed with the motions — and is expanded
+by `matrix.py`. Seeds are derived from a CRC of the run identity rather than
+from enumeration order, which is what lets the T5 pilot be a *filtered subset*
+of this same file instead of a second file to keep in sync: the six pilot runs
+get the same `run_id`s here as in the full sweep, so T6 skips their bags as
+already recorded. Expansion validates every parameter name and value type
+against `fault_web.SCHEMA`, so an invalid magnitude fails `--dry-run` (and the
+test suite) rather than the third hour of collection.
+
+### T5 — Pilot — **RUN 2026-09-11; GREEN on `straight`, RED on `figure8`**
 
 `figure8` × {wheel bias, imu `gyro_z` bias} × 3 magnitudes.
 
@@ -260,7 +360,100 @@ Also re-export `run001` here. Its on-disk CSV predates commits `ef9e6fe` /
 `5690852`, so it has no `log_label_R_win_*` columns and no `run_config` block in
 its manifest.
 
-### T6 — Full matrix *(needs T5 green, ~3 h sim + oversight)*
+**As run.** `run_matrix --family wheel_bias --family imu_gyro_bias --motion
+figure8` — 6 runs, 22.9 min wall, **6 recorded / 0 failed**, each exported four
+ways. Collection itself is sound; the gates are not green. Checked by
+`ros2 run aiasf_scenarios check_pilot` (same filters), which automates gates
+1–4; gate 5 needs T7 and is deliberately not checked.
+
+| Gate | Result |
+|---|---|
+| 1 onset | **PASS 6/6** — `__active` flips +0.6 s … +1.3 s after the driver's call, inside the predicted ±1 s `fault_web` quantization |
+| 2 label rises | **FAIL 5/6** — only imu L3 rises (×1.06); the wheel label *falls* ~25 % at onset in all three runs |
+| 3 monotonicity | **wheel_bias PASS** (log 3.890 → 3.896 → 3.960) but barely; **imu_gyro_bias FAIL** (1.479 → 1.451 → 1.756, non-monotonic L1→L2) |
+| 4 excluded cov | **PASS 6/6** — 4 `excluded_raw_cov_*` present, none in `features` |
+
+**The failure is in the labels, not in collection.** The injected fault
+demonstrably reaches the data and scales correctly: the wheel-odometry-minus-gyro
+cross-check shifts −0.068 / −0.085 / −0.121 rad/s across bias 0.05 / 0.15 / 0.4.
+Features respond monotonically; labels do not. Two causes, both already named in
+this document:
+
+1. **§5's `R_base` fallback, now measured rather than suspected.** Clean-run
+   `label_R_win_wheel` sits at 50–115× nominal, so an 8× change in fault
+   magnitude moves it ~7 %. The IMU label is far better behaved (~5× nominal),
+   which is consistent with the pose/twist fallbacks being wrong by more than
+   the angular-velocity one. This is the *first* direct evidence for §5, and it
+   promotes it from "settle before T9" to "settle before the pilot can pass".
+2. **The lowest magnitude levels may be under the label's noise floor.**
+   `gyro_z.bias` 0.0087 and 0.0175 rad/s (0.5 and 1.0 °/s) are indistinguishable
+   from each other; only 0.0524 (3 °/s) separates. Whether to raise L1/L2 is a
+   decision to take *after* §5, since a mis-normalized label cannot say where
+   the floor actually is.
+
+**Two measurement traps found while building `check_pilot`**, both of which
+made the pipeline look broken when it was not — record them, because any
+hand-check of these labels will hit them too:
+
+- The label swings ~2× within one `figure8` period (20 s). A pre-onset window
+  of a different length to the post-onset window compares phase, not fault.
+  The gates now use adjacent, equal-length, whole-period windows.
+- Every run opens with a startup transient: the label peaks ~2× in the first
+  30 s and then decays for the rest of the run. A "clean baseline" window
+  anchored at t=0 measures that transient. This also means the *within-run*
+  clean/faulted contrast this plan relies on is weaker than assumed — the
+  usable clean segment is roughly t=25 s to onset, not t=0 to onset.
+
+**Not done in this pass:** re-export of `run001`, and gate 5 (needs T7).
+
+**Second pass, after §5.2's motion-conditioned `R_base`.** The pilot's six bags
+were re-exported (no re-collection) and three `wheel_bias × straight` runs
+added, because §5.3 showed the pilot's `figure8` choice is the worst case for
+wheel faults:
+
+| Selection | Gates |
+|---|---|
+| `wheel_bias × straight` | **ALL PASS** — monotonic, log 6.635 → 8.452 → 10.717 |
+| `imu_gyro_bias × straight` | **ALL PASS** — monotonic, log 3.562 → 4.950 → 7.140 |
+| `wheel_bias × figure8` | onset + excluded pass; response and monotonicity fail (§5.3) |
+| `imu_gyro_bias × figure8` | onset + excluded pass; response and monotonicity fail (§5.3) |
+
+12 runs total (6 original pilot + 3 `wheel_bias × straight` + 3
+`imu_gyro_bias × straight`), plus the 4 clean baselines. **The pipeline is
+proven end to end:** given a calibrated denominator and a motion in which the
+fault is observable at all, every gate passes for both sensors and the
+magnitude ordering is clean over three to four orders of magnitude. Onset
+latency is +0.49 s to +1.30 s throughout, inside the predicted ±1 s
+`fault_web` quantization. Gate 5 still needs T7.
+
+**Two measurement traps found while building `check_pilot`**, both of which
+made the pipeline look broken when it was not:
+
+- The label swings ~2× within one `figure8` period (20 s), so a pre-onset
+  window of a different length to the post-onset window compares phase, not
+  fault. The gates now use adjacent, equal-length, whole-period windows.
+- Runs open with a startup transient — under the old constant `R_base` the
+  label peaked ~2× over the first 30 s then decayed 6× across the run *with no
+  fault injected*. Verified against the clean runs: a faulted run's ×0.41–0.45
+  "drop" at onset was matched by ×0.47 on a clean run at a synthetic onset.
+  Gate 2 was measuring the transient. **The reliable comparison is faulted vs
+  a clean baseline run at matched elapsed time, not within-run before/after** —
+  a within-run contrast is only trustworthy once §5.2's calibration removes
+  the drift.
+
+**Next action before T6:** settle the motion/fault pairing (§5.3). The current
+matrix crosses every family with both motions; on the evidence, `figure8` wheel
+rows carry no detectable fault signal, so ~24 of the 54 runs would be
+collected as unlearnable rows. Options are to pair each family with the motion
+that makes its fault observable, to keep both and accept the `figure8` rows as
+hard negatives / FPR material, or to widen magnitudes so faults exceed the slip
+error. Not a decision to take inside this plan.
+
+**Not done in this pass:** re-export of `run001`, gate 5 (needs T7), and the
+`ekf_global` `R_base` model (only `ekf_local` is fitted, so global exports
+still use the constants and say so in the run log).
+
+### T6 — Full matrix *(needs T5 green — **currently blocked**, ~3 h sim + oversight)*
 
 `run_matrix.py matrix_mvp.yaml`, then `matrix_compound_heldout.yaml`.
 Unattended, but check the run log for failures partway. Then batch-export every
@@ -366,7 +559,7 @@ calibration; generalization to the held-out compound set
 
 ---
 
-## 5. Open flag — `R_base` is running on fallback values
+## 5. Open flag — `R_base` is running on fallback values — **now on the critical path**
 
 `ekf_replay.default_covariances` (`ekf_replay.py:38-47`) reads
 `default_pose_cov` / `default_twist_cov` / `default_orient_cov` /
@@ -388,6 +581,164 @@ Cheapest fix: declare the five `default_*_cov` values explicitly in both EKF
 YAMLs, matching the nominal sensor specs, then re-export. Worth doing during
 T6's unattended sim time.
 
+**Escalated 2026-09-11.** The T5 pilot supplies the direct evidence this
+section was missing, and it is worse than "a constant offset". Measured on six
+runs with a known, correctly-injected fault schedule:
+
+- clean-run `label_R_win_wheel` sits at **50–115× nominal**, and an 8× change in
+  wheel bias (0.05 → 0.4 rad/s) moves the median label by **~7 %** — the fault
+  is a small perturbation on a large, wrong baseline;
+- the IMU label sits at only **~5× nominal** and does respond at the largest
+  magnitude, consistent with the pose/twist fallbacks being wrong by more than
+  the angular-velocity one — i.e. the five `default_*_cov` values are wrong by
+  *different* factors, so this is not a constant offset that a per-sensor
+  intercept could absorb;
+- the label also carries a large startup transient (~2× over the first 30 s)
+  and a slow decay across the run, which no fault explains.
+
+So this no longer sits behind T9. It blocks **T5**, and therefore T6: collecting
+54 more runs is not wrong (the bags are raw), but nothing can be validated until
+the normalization is right. Fix §5 first, re-export the six existing pilot bags,
+and re-run `check_pilot` before spending three hours of sim.
+
+### 5.1 The proposed fix does not work — `R_base` cannot be a constant
+
+Four clean baseline runs were collected (2 motions × 2 seeds) and calibrated
+with `ros2 run aiasf_dataset calibrate_r_base`, which derives each
+`default_*_cov` as the value that makes a clean run score exactly 1.0. The
+result kills the "declare five constants" fix:
+
+| Category | clean `straight` | clean `figure8` | ratio |
+|---|---|---|---|
+| `twist` | 4.53e-05 | 5.26e-02 | **1160×** |
+| `orient` | 5.38e-12 | 2.99e-04 | ~10¸× |
+| `avel` | 1.14e-06 | 8.37e-03 | **7300×** |
+
+**The clean-run residual is governed by how hard the robot is turning, not by
+sensor health.** Within the clean `figure8` runs alone, windowed residual MSE
+correlates **+0.88 with yaw-rate²**, and its median rises monotonically with
+|ω|:
+
+| \|yaw rate\| (rad/s) | 0–0.1 | 0.1–0.2 | 0.2–0.4 | 0.4–0.6 | 0.6–0.9 |
+|---|---|---|---|---|---|
+| median residual MSE | 0.023 | 0.035 | 0.051 | 0.103 | 0.172 |
+
+That is a **7.4× swing with zero injected fault** — against the ~7 % the label
+moves for an 8× change in wheel bias (T5). The motion term dominates the fault
+term by two orders of magnitude, which is the actual reason gates 2 and 3 fail.
+
+It also explains both anomalies `RELIABILITY_MODEL_DESIGN.md` already flags
+without a cause: §3.2's "77.6 % of wheel `w` at the floor" is the
+straight/low-|ω| population, and §6.1's "median ~156× nominal" is the
+high-|ω| population. One constant denominator cannot serve both.
+
+A second, independent problem in the same measurement: within `twist`,
+`wheel_vx` and `wheel_vyaw` calibrate 19× apart on the pooled clean set (1541×
+apart on `straight`), so a single `default_twist_cov` fits neither component
+even at one fixed motion.
+
+**Consequence.** `R_base` has to be a *measurement model*, not a scalar — a
+function of the motion state, fitted on clean runs, and per component rather
+than per category.
+
+### 5.2 Resolved 2026-09-11 — motion-conditioned `R_base`
+
+Implemented as `aiasf_dataset/r_base_model.py` plus a `--model-out` mode on
+`calibrate_r_base`, and threaded through `export_bag_to_csv --r-base-model`
+(and automatically by `run_scenario`, which picks up
+`<datasets>/r_base_model__<ekf>.json` when present):
+
+    R_base_i(w) = a_i + b_i * mean(gt_yawrate^2)      per COMPONENT i
+
+Conditioned on **ground-truth** yaw rate, taken at each residual's own
+timestamp. It has to be fault-independent: conditioning on the *measured* rate
+would let a yaw-rate fault inflate its own denominator and partly cancel itself
+out of the label. Ground truth is available offline, which is where labels are
+computed; at inference an EKF substitutes its own fused |ω|, which no single
+failing sensor can swing.
+
+**Fitted in log space, and that was the whole difficulty.** Clean `wheel_vyaw`
+MSE spans **14 orders of magnitude** (2.2e-15 driving straight to 3.6e-01
+mid-turn). Ordinary least squares is dominated entirely by the top of that
+range: the first attempt returned an intercept of 2.2e-03 where the true
+straight-line floor is ~2e-10, leaving a 21× residual motion gap. The
+objective is now `median |log(mse) − log(a + b·ω²)|` — log space gives every
+decade equal weight, and the median is robust to the right tail while
+centring the log-ratio distribution on zero, which *is* the "clean scores 1.0"
+property. Optimized by coarse-to-fine grid search rather than scipy, per
+`aiasf_dataset/README.md` §2 on numeric dependencies. A related trap: the
+`MIN_INTERCEPT` guard was initially 1e-12, which clamped 500× above the true
+2e-15 floor and silently de-calibrated every straight-line window.
+
+**Result — the motion dependence is gone:**
+
+| Clean-run median label | `straight` | `figure8` | motion gap |
+|---|---|---|---|
+| per-category constant | 0.000045 | 0.0526 | **1160×** |
+| affine fit, least squares | 0.151 | 3.122 | 21× |
+| affine fit, log space | **0.917** | **0.967** | **1.1×** |
+
+Both motions now sit at ≈1.0, which is what makes the label mean "how degraded
+is this sensor" rather than "how hard is it turning". 25 tests in
+`aiasf_dataset` pin the properties, including calibration across the full
+14-order range.
+
+### 5.3 The remaining blocker is physical, not numerical — turning masks faults
+
+With `R_base` calibrated, **both** fault families separate enormously on
+`straight` and **not at all** on `figure8`. Median label vs the clean run of
+the same motion:
+
+| Family | motion | L1 | L2 | L3 | monotonic |
+|---|---|---|---|---|---|
+| `wheel_bias` (0.05/0.15/0.4 rad/s) | `straight` | ×765 | ×4969 | ×41913 | **yes** |
+| | `figure8` | ×0.98 | ×0.98 | ×0.96 | no |
+| `imu_gyro_bias` (0.0087/0.0175/0.0524) | `straight` | ×57 | ×229 | ×2044 | **yes** |
+| | `figure8` | ×1.06 | ×1.00 | ×1.19 | no |
+
+That both sensors behave identically is the point: this is **not** "wheel
+faults need straight line, gyro faults need rotation". The clean residual
+baseline is near-zero whenever the robot is not turning, so *any* additive
+fault stands out against it; once the robot turns, slip and model error swamp
+the injected fault for both sensors at once.
+
+The cause is the robot, not the pipeline. **The Husky is skid-steer**: turning
+slips all four wheels, so wheel-odometry yaw rate is wrong by design during a
+turn. Measured clean wheel `vyaw` residual RMS is **0.0002 rad/s on `straight`
+and 0.3193 rad/s on `figure8` — 1600× worse**. An injected bias of ≤0.4 rad/s
+on one wheel moves the odometry yaw rate by only ~0.06–0.12 rad/s, i.e. far
+*below* the slip error it has to compete with — and, because clean odometry
+already carries a systematic +0.089 rad/s yaw-rate error during turns, a
+positive `rear_left` bias partly **cancels** it. All three magnitudes reduce
+the absolute error, which is why the label falls rather than rises.
+
+**This is a matrix-design finding, not a bug to fix.** §7A.4's blanket
+"2 motion patterns × every fault family" assumes both motions are equally
+informative. They are not. Since the effect covers both sensors, roughly
+**half of the 54-run matrix** — every `figure8` faulted row — would be
+collected as rows in which the injected fault is undetectable, and they would
+enter training labeled as faulted. That is worse than a wasted run: it is
+label noise pointing the model at nothing.
+
+Three defensible responses, and the choice is a design decision:
+
+1. **Pair each family with `straight`** and keep `figure8` only for the clean
+   baselines. Cheapest, and every faulted row carries signal — but it drops
+   motion diversity, and `PROJECT_PLAN.md` §6 wants generalization across
+   motion.
+2. **Keep both**, treating `figure8` faulted rows as hard negatives / extra
+   FPR material rather than as detection examples. Honest, but needs the
+   labels to say so, which the current schema has no field for.
+3. **Widen the magnitudes** so a fault exceeds the slip error during turns
+   (wheel bias would need to be ≳1 rad/s on the evidence here). Preserves the
+   design, but those magnitudes are far outside the "realistic degradation"
+   band §7A.4 is aiming at.
+
+Not a decision to take inside this execution plan.
+
+**Not affected:** the recorded bags. Everything above is computed at export
+time from raw sensor data, so no re-collection is implied by any choice here.
+
 ---
 
 ## 6. Verification
@@ -395,8 +746,10 @@ T6's unattended sim time.
 | Task | How it is checked |
 |---|---|
 | T1 | `ros2 param get /noisy_wheel_odom seed`; two runs at the same seed with `noise_sigma > 0` produce byte-identical `/wheel/odom_noisy` sequences. |
-| T2/T3 | One `run_scenario` invocation leaves a finalized bag, a `scenario.json`, and no surviving `gzserver`. `ros2 bag info` shows all five topics with non-zero counts, `/fault_state` included. |
-| T5 | The five pilot gates in §4 — magnitude monotonicity being the decisive one. |
+| T2/T3 | One `run_scenario` invocation leaves a finalized bag, a `scenario.json`, and no surviving `gzserver`. `ros2 bag info` shows all five topics with non-zero counts, `/fault_state` included. **Verified 2026-09-11:** 6/6 runs, all five topics non-empty (`/fault_state` 760 msgs/run vs `run001`'s zero), no surviving `gzserver`. |
+| T4 | `run_matrix --dry-run` expands 54 + 10 runs and validates every parameter name and value type against `fault_web.SCHEMA`. `colcon test` asserts the counts, the held-out flags and seed stability under filtering. |
+| T5 | The five pilot gates in §4 — magnitude monotonicity being the decisive one. Automated as `ros2 run aiasf_scenarios check_pilot` (gates 1–4). **2026-09-11: all gates pass on `wheel_bias × straight`; 2 and 3 fail on `figure8` (§5.3).** |
+| §5.2 | `calibrate_r_base` reports the clean-run median label per component; 1.0 means calibrated. Cross-check by motion — the `straight`/`figure8` gap is the number that matters (1160× → 1.1×). 25 `aiasf_dataset` tests, including calibration across the full 14-order dynamic range. |
 | T7 | `colcon test --packages-select aiasf_dataset` — pivot, presence-bit, leakage and standardization tests, alongside the 6 existing `test_label_computation` tests. |
 | T8 | `pytest` in the `aiasf_model` venv — shape, masked loss, overfit-10-batches. |
 | T9 | Beats a predict-the-train-median baseline on held-out runs; the with/without-filter-internals pair is comparable (`PROJECT_PLAN.md` §7 Q4). |
@@ -406,6 +759,38 @@ T6's unattended sim time.
 
 ## Changelog
 
+- **2026-09-11 (second pass)** — §5 resolved. `R_base` is now a
+  motion-conditioned, per-component measurement model
+  (`aiasf_dataset/r_base_model.py`, `calibrate_r_base --model-out`,
+  `export_bag_to_csv --r-base-model`), fitted in log space over a 14-order
+  dynamic range; the clean-run `straight`/`figure8` gap falls from 1160× to
+  1.1×. With that in place T5 passes **all** gates on `wheel_bias × straight`
+  (×765 / ×4969 / ×41913, strictly monotonic). It still fails on `figure8`, and
+  §5.3 records why: the Husky is skid-steer, clean wheel yaw-rate residual is
+  1600× worse while turning than driving straight, so the injected bias is
+  below the slip error and partly cancels an existing systematic error. That
+  makes the blanket "every family × both motions" matrix design (§7A.4) the
+  open question ahead of T6 — a decision, not a task. Also corrected two
+  measurement traps in `check_pilot` (motion-period phase, startup transient)
+  that had made a working pipeline look broken.
+- **2026-09-11** — T2, T3 and T4 implemented; T5 run. New `aiasf_scenarios`
+  package (`motion`, `spec`, `scenario_driver`, `readiness`, `run_scenario`,
+  `run_matrix`, `matrix`, `pilot_gates`), 54-run + 10-run compound matrices,
+  30 tests. `sim_custom_ekf.launch.py` now forwards `world_file`/`gui`/`seed`,
+  without which T3 step 1 could not run headless at all. Collection is now one
+  resumable command through to exported CSVs. The T5 pilot recorded 6/6 runs
+  clean but **failed gates 2 and 3**: the fault reaches the features and scales
+  correctly, while the labels barely move, which is the first direct evidence
+  for §5's `R_base` fallback and puts it on the critical path ahead of T6.
+  Four corrections to the plan as written are recorded in T2–T4 (chiefly:
+  `gyro.noise_sigma` does not exist, and the imu intermittent family needs
+  `failure_mode` set or it silently records clean runs labeled as faulted).
+- **2026-09-10** — T1 implemented and marked done. Added
+  `husky_sensor_sim/seeding.py`, a `seed` parameter on all three injectors, and
+  `seed:=`/`gui:=` launch arguments; documented as `FAULT_INJECTION.md` §9 with
+  a table of which faults the seed does and does not cover. Verified against
+  running nodes: seeded/unseeded startup paths, int-typed threading through a
+  launch file, and rejection of runtime seed changes.
 - **2026-09-10** — Initial version. Corrected the assumed dependency
   (collection does *not* depend on the assembler; it depends on the not-yet-built
   scenario runner). Locked the three scope decisions in §3. Recorded three

@@ -35,7 +35,8 @@ ros2 launch husky_sensor_sim gps_fault_injector.launch.py
 (All three are also started automatically by `husky_bringup sim.launch.py`.)
 
 Each launch file loads the matching YAML from `config/` and forces
-`use_sim_time: true` so timestamps follow Gazebo's clock.
+`use_sim_time: true` so timestamps follow Gazebo's clock. Each also takes a
+`seed:=<n>` argument for reproducible fault noise — see Section 9.
 
 You can confirm the nodes are up and inspect every tunable parameter with:
 
@@ -324,7 +325,8 @@ down-weight or reject the measurement.
 
 > Tip: for fully reproducible runs, encode the fault in the YAML config
 > (Section 2B) instead of setting it live, so every launch reproduces the same
-> scenario.
+> scenario — and set a `seed` (Section 9), or the *magnitude* will repeat but
+> the noise realization will not.
 
 ---
 
@@ -361,3 +363,54 @@ rosbridge, no extra dependencies — and serves a single self-contained page:
 > **Non-technical user?** See [`WEB_DASHBOARD_GUIDE.md`](WEB_DASHBOARD_GUIDE.md)
 > — a plain-language manual for the dashboard that explains, in everyday terms,
 > what each fault simulates and what it does to the robot's position estimate.
+
+---
+
+## 9. Reproducible runs — the `seed` parameter
+
+All three injectors draw their noise, spikes and dropped messages from Python's
+process-global `random`, which is seeded from OS entropy at startup. Each node
+takes a `seed` parameter to make that stream deterministic:
+
+```bash
+# One injector
+ros2 launch husky_sensor_sim imu_fault_injector.launch.py seed:=42
+
+# All three at once, headless (the whole sim stack)
+ros2 launch husky_bringup sim.launch.py seed:=42 gui:=false
+```
+
+`seed: -1` (the default) leaves `random` unseeded — the historical behaviour,
+so interactive and dashboard use is unchanged.
+
+**`seed` is startup-only.** Unlike every other parameter here, a runtime
+`ros2 param set … seed` is *rejected*, not applied:
+
+```
+$ ros2 param set /noisy_wheel_odom seed 99
+Setting parameter failed: seed is applied at startup only; relaunch the node to change it
+```
+
+Reseeding mid-run would splice two streams together, leaving the run
+reproducible under neither seed. Rejecting keeps the value in the parameter
+store equal to the value actually applied — which matters, because that value
+gets recorded into run manifests.
+
+### What the seed does and does not cover
+
+| Covered | Not covered |
+|---|---|
+| `noise_sigma` on any encoder / IMU axis / GPS axis | Gazebo's own IMU and GPS sensor noise (`husky_description/urdf/imu.xacro`) — that comes from Gazebo's internal RNG, reachable only via `gzserver --seed` |
+| `spike_*` (whether a spike fires, and its sign/direction) | Message arrival counts and ordering, which set the position in the RNG stream |
+| `intermittent_drop_prob` message drops | |
+| GPS `horizontal.jump_probability` | |
+
+`bias`, `scale`, `drift_rate`, `dead`, and `failure_mode = dropout`/`stuck`
+draw no randomness at all — those faults reproduce exactly whether seeded or
+not.
+
+So a seed makes the injectors' contribution deterministic and gives you a value
+worth recording. It does **not** give bit-exact replay of a whole simulation
+run. The reproducible artifact of a data-collection run remains the recorded
+bag. See `husky_sensor_sim/seeding.py` for the full rationale, and
+`MVP_EXECUTION_PLAN.md` §4 (T1).
