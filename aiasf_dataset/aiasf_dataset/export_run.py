@@ -279,9 +279,16 @@ def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
                 row[f'label_R_win_{sensor_name}'] = combined_mse
                 row[f'w_label_{sensor_name}'] = lc.reliability_weight_from_label(
                     combined_mse, R_base=1.0)
+                # Decision 1 (RELIABILITY_MODEL_DESIGN.md §7): the actual
+                # MLP/GRU training target, ratio floored at 1.0 before the
+                # log so a parked/stationary sensor can't score as "better
+                # than nominal" — see label_computation.log_reliability_target.
+                row[f'log_label_R_win_{sensor_name}'] = lc.log_reliability_target(
+                    combined_mse)
             else:
                 row[f'label_R_win_{sensor_name}'] = float('nan')
                 row[f'w_label_{sensor_name}'] = 1.0
+                row[f'log_label_R_win_{sensor_name}'] = float('nan')
 
             for col, held in fault_cols.items():
                 row[col] = held[k]

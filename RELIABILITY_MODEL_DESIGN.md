@@ -284,7 +284,7 @@ Resolution is Decision 1 in §7.
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
-| 1 | **Stationary/degenerate labels** (§6.2) | (a) floor the ratio, e.g. `y = log(max(ratio, 1.0))` — "cannot be better than nominal"; (b) drop stationary windows from training; (c) leave as-is and rely on Huber | **(a)**. Keeps every row, removes the −27 tail, and states an honest prior. (b) discards a regime the robot genuinely occupies at deployment. Report (b) as an ablation. |
+| 1 | **Stationary/degenerate labels** (§6.2) | (a) floor the ratio, e.g. `y = log(max(ratio, 1.0))` — "cannot be better than nominal"; (b) drop stationary windows from training; (c) leave as-is and rely on Huber | **(a) — RESOLVED 2026-09-10.** Implemented in `label_computation.floor_reliability_ratio`/`log_reliability_target`, wired into `export_run.py` as the new `log_label_R_win_<sensor>` column (the actual training target; `label_R_win_<sensor>`/`w_label_<sensor>` are unchanged, kept for analysis). (b) remains available as a future ablation via a row filter on `abs(vx_mean) > threshold`, not yet implemented. |
 | 2 | **EKF-internals features** (`nu_mean`, `nu_var`) | include / exclude | Make it a **config flag and train both**. `PROJECT_PLAN.md` §7 Q4 wants a signal-only variant kept for the clean novelty claim; it is 2 of 15 features per component, so the second run is nearly free and the signal-only number is what makes the claim defensible. |
 | 3 | **Head granularity** | per-sensor combined label / per-component labels | **Per-sensor**, per §7A.2 — it is what `R_eff` consumes. The exporter emits both, so per-component stays available as a later refinement (§7 Q2's "per-measurement weight"). |
 
@@ -322,6 +322,12 @@ before any training code is written.
 
 ## Changelog
 
+- **2026-09-10** — Resolved Decision 1 (option a, floor the ratio at 1.0
+  before the log). Added `label_computation.floor_reliability_ratio` /
+  `log_reliability_target` plus regression tests, and a new
+  `log_label_R_win_<sensor>` column in `export_run.py`'s output — the actual
+  MLP/GRU training target. Existing `label_R_win_*`/`w_label_*` columns are
+  unchanged (kept for analysis).
 - **2026-09-10** — Initial design. Architecture and I/O contract frozen;
   Decisions 1–3 opened. Label properties in §6 measured from the first
   successful `aiasf_dataset` export (`run001`).

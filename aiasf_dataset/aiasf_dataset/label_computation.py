@@ -70,3 +70,31 @@ def reliability_weight_from_label(label_R_win: float, R_base: float,
     if not np.isfinite(label_R_win) or label_R_win <= 0.0:
         return 1.0
     return float(np.clip(R_base / label_R_win, w_min, 1.0))
+
+
+def floor_reliability_ratio(ratio: float, floor: float = 1.0) -> float:
+    """Decision 1 (RELIABILITY_MODEL_DESIGN.md §7): a sensor is never scored
+    as MORE reliable than its nominal spec. `ratio` is the dimensionless
+    per-sensor combined label (residual^2 already normalized by its own
+    R_base, so ratio=1 means "exactly nominal"). Without this floor, a
+    parked/stationary sensor has near-zero residual and near-zero ratio,
+    which log-transforms to a large negative "better than nominal" value
+    (measured: log R = -26.91 for a stuck-at-zero wheel encoder while
+    parked) — indistinguishable in the raw features from the same encoder
+    stuck-at-zero while the robot is actually moving (a real fault). Flooring
+    at 1.0 removes that spurious tail while keeping every row in training."""
+    if not np.isfinite(ratio):
+        return float('nan')
+    return max(ratio, floor)
+
+
+def log_reliability_target(ratio: float, floor: float = 1.0) -> float:
+    """log(R_hat) training target for the MLP/GRU heads
+    (RELIABILITY_MODEL_DESIGN.md §3.1) — unclamped except for Decision 1's
+    floor, applied here before the log so the floor is a single,
+    reviewable point rather than duplicated wherever this label is
+    consumed."""
+    floored = floor_reliability_ratio(ratio, floor)
+    if not np.isfinite(floored):
+        return float('nan')
+    return float(np.log(floored))

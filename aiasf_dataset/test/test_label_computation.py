@@ -6,7 +6,8 @@ import numpy as np
 
 from aiasf_dataset.label_computation import (
     windowed_mse_label, windowed_variance_diagnostic, instantaneous_label,
-    reliability_weight_from_label,
+    reliability_weight_from_label, floor_reliability_ratio,
+    log_reliability_target,
 )
 
 
@@ -43,3 +44,26 @@ def test_reliability_weight_monotonic_in_label():
     assert w_small_error >= w_large_error
     assert 0.0 < w_large_error <= 1.0
     assert 0.0 < w_small_error <= 1.0
+
+
+def test_floor_reliability_ratio_clamps_below_nominal():
+    # A "better than nominal" ratio (e.g. a parked sensor with ~zero
+    # residual) is floored to 1.0 — never allowed to look super-reliable.
+    assert floor_reliability_ratio(1e-9) == 1.0
+    assert floor_reliability_ratio(0.5) == 1.0
+    # A genuinely worse-than-nominal ratio passes through unchanged.
+    assert floor_reliability_ratio(156.2) == 156.2
+    assert np.isnan(floor_reliability_ratio(float('nan')))
+
+
+def test_log_reliability_target_floors_the_stationary_degeneracy():
+    # Design doc §6.2: a parked wheel encoder measured ratio ~1.9e-12,
+    # which would log-transform to log R ~ -26.9 without the floor.
+    stationary_ratio = 1.9e-12
+    assert log_reliability_target(stationary_ratio) == 0.0
+
+    # A genuine fault (large ratio) is unaffected by the floor.
+    faulted_ratio = 156.2
+    assert log_reliability_target(faulted_ratio) == np.log(faulted_ratio)
+
+    assert np.isnan(log_reliability_target(float('nan')))
