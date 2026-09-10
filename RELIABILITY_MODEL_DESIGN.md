@@ -285,7 +285,7 @@ Resolution is Decision 1 in §7.
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
 | 1 | **Stationary/degenerate labels** (§6.2) | (a) floor the ratio, e.g. `y = log(max(ratio, 1.0))` — "cannot be better than nominal"; (b) drop stationary windows from training; (c) leave as-is and rely on Huber | **(a) — RESOLVED 2026-09-10.** Implemented in `label_computation.floor_reliability_ratio`/`log_reliability_target`, wired into `export_run.py` as the new `log_label_R_win_<sensor>` column (the actual training target; `label_R_win_<sensor>`/`w_label_<sensor>` are unchanged, kept for analysis). (b) remains available as a future ablation via a row filter on `abs(vx_mean) > threshold`, not yet implemented. |
-| 2 | **EKF-internals features** (`nu_mean`, `nu_var`) | include / exclude | Make it a **config flag and train both**. `PROJECT_PLAN.md` §7 Q4 wants a signal-only variant kept for the clean novelty claim; it is 2 of 15 features per component, so the second run is nearly free and the signal-only number is what makes the claim defensible. |
+| 2 | **EKF-internals features** (`nu_mean`, `nu_var`) | include / exclude | **RESOLVED 2026-09-10 — config flag, train both.** `export_run.py` takes `--include-filter-internals`/`--no-include-filter-internals` (default: included, i.e. current behaviour); the choice is persisted in the CSV's `.manifest.json` under `run_config` so the dataset assembler and training script can tell a signal-only export apart from a with-filter-internals one. Each bag should be exported twice (once per flag value) once the scenario matrix exists, to produce the two comparable training sets `PROJECT_PLAN.md` §7 Q4 calls for. |
 | 3 | **Head granularity** | per-sensor combined label / per-component labels | **Per-sensor**, per §7A.2 — it is what `R_eff` consumes. The exporter emits both, so per-component stays available as a later refinement (§7 Q2's "per-measurement weight"). |
 
 Decision 1 changes what the model is asked to predict and should be settled
@@ -322,6 +322,14 @@ before any training code is written.
 
 ## Changelog
 
+- **2026-09-10** — Resolved Decision 2 (config flag, train both). Added
+  `export_run.py --include-filter-internals`/`--no-include-filter-internals`
+  (threads through to `SlidingWindowFeaturizer.features_at`'s `held_nu` arg),
+  persisted the chosen value in the CSV manifest's new `run_config` block.
+  Also fixed a `csv_writer.classify_columns` bug found while wiring this in:
+  the new `log_label_R_win_<sensor>` column (Decision 1) was falling through
+  to the `features` group instead of `labels` because it didn't match the
+  `label_R__`/`w_label_` prefixes — now matched explicitly.
 - **2026-09-10** — Resolved Decision 1 (option a, floor the ratio at 1.0
   before the log). Added `label_computation.floor_reliability_ratio` /
   `log_reliability_target` plus regression tests, and a new

@@ -111,7 +111,8 @@ def _sensor_definitions(params):
 
 
 def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
-                window_sec=4.0, stride_ticks=STRIDE, rate_hz=RATE_HZ):
+                window_sec=4.0, stride_ticks=STRIDE, rate_hz=RATE_HZ,
+                include_filter_internals=True):
     params = ekf_replay.load_ekf_params(ekf_yaml_path)
     covs = ekf_replay.default_covariances(params)
     sensors = _sensor_definitions(params)
@@ -238,7 +239,8 @@ def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
             for name, state_idx, r_base_cat in components:
                 cr = comp_resampled[name]
                 feats = cr['featurizer'].features_at(
-                    k, cr['held_z'], cr['dt'], cr['idx'], held_nu=cr['held_nu'])
+                    k, cr['held_z'], cr['dt'], cr['idx'],
+                    held_nu=cr['held_nu'] if include_filter_internals else None)
                 if feats is None:
                     continue
                 sensor_has_data = True
@@ -300,7 +302,8 @@ def run_export(bag_path, out_path, ekf_yaml_path, robot_name='husky',
     _add_cross_sensor_features(rows, per_component, ticks, window, covs)
 
     df = pd.DataFrame(rows)
-    write_run_csv(df, out_path)
+    write_run_csv(df, out_path,
+                   run_config={'include_filter_internals': include_filter_internals})
     return df
 
 
@@ -337,10 +340,18 @@ def main():
     p.add_argument('--window-sec', type=float, default=4.0)
     p.add_argument('--stride-ticks', type=int, default=STRIDE)
     p.add_argument('--rate-hz', type=float, default=RATE_HZ)
+    p.add_argument('--include-filter-internals',
+                    action=argparse.BooleanOptionalAction, default=True,
+                    help="Include EKF innovation features (nu_mean/nu_var). "
+                         "Design doc Decision 2: pass "
+                         "--no-include-filter-internals to export the "
+                         "signal-only variant kept for the clean novelty "
+                         "claim (RELIABILITY_MODEL_DESIGN.md §7).")
     args = p.parse_args()
 
     df = run_export(args.bag, args.out, args.ekf_config, args.robot_name,
-                     args.window_sec, args.stride_ticks, args.rate_hz)
+                     args.window_sec, args.stride_ticks, args.rate_hz,
+                     args.include_filter_internals)
     print(f'wrote {len(df)} rows to {args.out} ({args.out}.manifest.json)')
 
 
