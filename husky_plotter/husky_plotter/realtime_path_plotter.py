@@ -31,6 +31,9 @@ Params:
   ~size         (default: 20.0)  plot side length in metres
   ~rate         (default: 30.0)  refresh rate in Hz
   ~<key>_topic  per-source topic override (e.g. ~gps_clean_topic)
+  ~<key>_label  per-source legend name override (e.g. ~ekf_gnoisy_label:
+                'output1'); defaults to the built-in label, and an empty
+                string also falls back to it.
 """
 
 import threading
@@ -128,6 +131,7 @@ class RealtimePathPlotter(Node):
         self.declare_parameter('rate', 30.0)
         for spec in SOURCES:
             self.declare_parameter(f'{spec.key}_topic', spec.topic)
+            self.declare_parameter(f'{spec.key}_label', spec.label)
 
         self.robot_name = self.get_parameter('robot_name').value
         requested = list(self.get_parameter('sources').value)
@@ -154,9 +158,14 @@ class RealtimePathPlotter(Node):
 
         # One LatestPose + subscription per enabled source.
         self.poses = {}
+        self.labels = {}
         for key in self.enabled:
             spec = SOURCES_BY_KEY[key]
             topic = self.get_parameter(f'{key}_topic').value
+            # Legend name; blank in the YAML falls back to the built-in label.
+            self.labels[key] = (
+                str(self.get_parameter(f'{key}_label').value).strip()
+                or spec.label)
             pose = LatestPose()
             self.poses[key] = pose
             if key == 'gt':
@@ -228,7 +237,7 @@ class PathPlotWindow(QtWidgets.QMainWindow):
             spec = SOURCES_BY_KEY[key]
             self.paths[key] = p.plot(
                 pen=pg.mkPen(spec.color, width=spec.width, style=spec.style),
-                name=spec.label)
+                name=self.node.labels[key])
             self.dots[key] = p.plot(
                 pen=None, symbol=spec.symbol, symbolSize=spec.symbol_size,
                 symbolBrush=spec.color, symbolPen=None)

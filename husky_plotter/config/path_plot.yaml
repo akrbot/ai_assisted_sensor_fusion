@@ -30,7 +30,8 @@ realtime_path_plotter_node:
     #   ekf_gclean   ekf_gnoisy       (EKF global clean/noisy)
     #   ekf_lcustom  ekf_gcustom      (custom local/global)
     # sources: ['all']
-    sources: ['ekf_gnoisy', 'ekf_lnoisy', 'ekf_lcustom', 'ekf_gcustom']
+    # sources: ['ekf_gnoisy', 'ekf_lnoisy', 'ekf_lcustom', 'ekf_gcustom']
+    sources: ['ekf_gnoisy', 'ekf_lnoisy']
     # sources: ['none']
 
     # Plot side length in metres (centred on origin) and refresh rate (Hz).
@@ -49,3 +50,22 @@ realtime_path_plotter_node:
     # ekf_gnoisy_topic:  /odometry/ekf_global_noisy
     # ekf_lcustom_topic: /odometry/ekf_local
     # ekf_gcustom_topic: /odometry/ekf_global
+
+    # --- Per-source legend names (what the plot legend shows) -----------------
+    # Leave commented to use the default name shown on the right. Uncomment
+    # and change the value to rename that source in the legend only (colour,
+    # style and topic are unaffected). An empty string ('') also means default.
+    # gt_label:          'ground truth'
+    # wheel_clean_label: 'wheel odom (clean)'
+    # wheel_noisy_label: 'wheel odom (noisy)'
+    # gps_clean_label:   'GPS odom (clean)'
+    # gps_noisy_label:   'GPS odom (noisy)'
+    # ekf_lclean_label:  'EKF local clean'
+    ekf_lnoisy_label:  'Noisy Odom'
+    # ekf_gclean_label:  'EKF global clean'
+    ekf_gnoisy_label:  'AI assisted EKF o/p'
+    # ekf_lcustom_label: 'EKF local (custom)'
+    # ekf_gcustom_label: 'EKF global (custom)'
+    #
+    # Example — show ekf_gnoisy as "output1" in the legend:
+    # ekf_gnoisy_label: 'output1'
