@@ -45,6 +45,8 @@ def generate_launch_description():
 
     path_plot_cfg = os.path.join(plotter_share, 'config', 'path_plot.yaml')
     error_plot_cfg = os.path.join(plotter_share, 'config', 'error_plot.yaml')
+    error_time_plot_cfg = os.path.join(
+        plotter_share, 'config', 'error_time_plot.yaml')
 
     ekf_local_cfg = os.path.join(kf_share, 'config', 'ekf_local.yaml')
     ekf_global_cfg = os.path.join(kf_share, 'config', 'ekf_global.yaml')
@@ -90,14 +92,23 @@ def generate_launch_description():
         parameters=[error_plot_cfg, {'use_sim_time': True}],
         condition=IfCondition(plot),
     )
+    error_time_plot = Node(
+        package='husky_plotter',
+        executable='realtime_error_time_plotter',
+        name='realtime_error_time_plotter_node',
+        output='screen',
+        parameters=[error_time_plot_cfg, {'use_sim_time': True}],
+        condition=IfCondition(plot),
+    )
 
     return LaunchDescription([
         DeclareLaunchArgument(
             'plot', default_value='false',
-            description='Also start the path + error plotters.'),
+            description='Also start the path, error and error-vs-time plotters.'),
         sim,
         ekf_local_custom,
         ekf_global_custom,
         path_plot,
         error_plot,
+        error_time_plot,
     ])

@@ -13,10 +13,12 @@ setup(
         ('share/' + package_name + '/launch', [
             'launch/path_plot.launch.py',
             'launch/error_plot.launch.py',
+            'launch/error_time_plot.launch.py',
         ]),
         ('share/' + package_name + '/config', [
             'config/path_plot.yaml',
             'config/error_plot.yaml',
+            'config/error_time_plot.yaml',
         ]),
     ],
     install_requires=['setuptools'],
@@ -30,6 +32,7 @@ setup(
         'console_scripts': [
             'realtime_path_plotter  = husky_plotter.realtime_path_plotter:main',
             'realtime_error_plotter = husky_plotter.realtime_error_plotter:main',
+            'realtime_error_time_plotter = husky_plotter.realtime_error_time_plotter:main',
         ],
     },
 )

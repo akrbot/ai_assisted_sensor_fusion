@@ -1,0 +1,58 @@
+# Configuration for the localization error-vs-time plotter.
+#
+# Edit this file instead of remembering command-line args, then just run:
+#   ros2 launch husky_plotter error_time_plot.launch.py
+#
+# The node name below MUST stay as realtime_error_time_plotter_node (matches
+# the launch file) for these params to be picked up.
+#
+# Keys in the plot window:  C = clear history / restart t=0,  S = save CSV now
+
+realtime_error_time_plotter_node:
+  ros__parameters:
+    # Model name in /gazebo/model_states (ground truth reference).
+    robot_name: husky
+
+    # Which EKF estimates to compare against ground truth over time.
+    # Use ['all'] for everything, or list only the keys you want.
+    #
+    # Valid keys (shared with path_plot.yaml / error_plot.yaml):
+    #   ekf_lclean   ekf_lnoisy        (EKF local clean/noisy)
+    #   ekf_gclean   ekf_gnoisy        (EKF global clean/noisy)
+    #   ekf_lcustom  ekf_gcustom       (custom local/global)
+    # sources: ['all']
+    sources: ['ekf_gnoisy', 'ekf_lnoisy']
+
+    # Error samples per second (on the node clock — sim time under Gazebo).
+    sample_rate: 20.0
+    # Plot refresh rate (Hz).
+    rate: 10.0
+    # Seconds of history shown on the X-axis; 0.0 = whole run. This only
+    # changes the view — the recording (CSV) always keeps the full run.
+    window: 0.0
+
+    # --- Recording --------------------------------------------------------
+    # Where CSVs go (file name: error_time_<YYYYmmdd_HHMMSS>.csv).
+    csv_dir: ~/husky_error_logs
+    # Also write the CSV automatically when the plotter exits (window closed
+    # or Ctrl+C). Press S in the window to save at any time regardless.
+    save_on_exit: true
+
+    # --- Per-source legend names (what the plot legend shows) -----------------
+    # Leave commented to use the default name shown on the right. An empty
+    # string ('') also means default. CSV column names always use the keys.
+    # ekf_lclean_label:  'EKF local clean'
+    ekf_lnoisy_label:  'old model EKF o/p'
+    # ekf_gclean_label:  'EKF global clean'
+    ekf_gnoisy_label:  'new model EKF o/p'
+    # ekf_lcustom_label: 'EKF local (custom)'
+    # ekf_gcustom_label: 'EKF global (custom)'
+
+    # --- Per-source topic overrides (only change if your topics differ) ------
+    # gt_topic:          /gazebo/model_states
+    # ekf_lclean_topic:  /odometry/ekf_clean
+    # ekf_lnoisy_topic:  /odometry/ekf_noisy
+    # ekf_gclean_topic:  /odometry/ekf_global_clean
+    # ekf_gnoisy_topic:  /odometry/ekf_global_noisy
+    # ekf_lcustom_topic: /odometry/ekf_local
+    # ekf_gcustom_topic: /odometry/ekf_global
