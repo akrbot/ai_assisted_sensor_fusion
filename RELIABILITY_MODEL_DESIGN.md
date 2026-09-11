@@ -319,7 +319,12 @@ before any training code is written.
    (§4.3), persist `μ`/`σ` and the resolved feature/label column lists.
    **Built 2026-09-11** as `aiasf_dataset/assemble.py` + `splits.py` +
    `standardize.py`; usage in `aiasf_dataset/README.md` §7.
-3. **MLP baseline** — this document.
+3. **MLP baseline** — this document. **Built 2026-09-11** as the
+   `aiasf_model/` package (`model.py`, `loss.py`, `data.py`, `train.py`,
+   `evaluate.py`, `inference.py`), plain-Python in its own venv; usage in
+   `aiasf_model/README.md`. 41,986 parameters for the 2-head local config,
+   against §4's predicted ~42.0 k. §8's capacity question is still open —
+   it needs the run matrix, not more code.
 4. Offline eval: detection latency, FPR, weight calibration, generalization to
    unseen fault magnitudes (`PROJECT_PLAN.md` §5 Phase 2).
 5. GRU (§7A.3), reusing the same assembler, split, loss and inference path so
@@ -328,6 +333,21 @@ before any training code is written.
 ---
 
 ## Changelog
+
+- **2026-09-11** — §9 step 3 built as `aiasf_model/` (`MVP_EXECUTION_PLAN.md`
+  T8). The architecture in §4 was implemented verbatim and needed no revision;
+  §3.2's linear unclamped output and §5's outside-the-model mapping are both
+  pinned by tests. Two clarifications the implementation forced:
+  §4.2's "never impute" needs the NaN *substituted* before the target tensor is
+  built, not merely masked — `0 * NaN` is NaN, so a masked-out NaN label still
+  poisons the backward pass; and §2.3's exclusion list is now an assertion on
+  the resolved `feature_columns`, because the assembled split CSVs carry all
+  the forbidden columns alongside the features (287 columns for 64 features).
+  §8 remains open: the capacity question needs the run matrix.
+  Early smoke training on the 16 runs available gives 19 % of `w` at the floor
+  against §3.2's measured 77.6 % for regressing `w` directly, which is the
+  Decision-1 flooring and the log target behaving as §3.2 argued — on a small,
+  not-yet-representative sample.
 
 - **2026-09-10** — Added `MVP_EXECUTION_PLAN.md` and pointed §9 at it. It
   corrects the build order's implied dependency (the assembler is parallel to

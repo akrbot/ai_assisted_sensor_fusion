@@ -189,12 +189,18 @@ Keep this a tunable, comparable component.
 ### Phase 2 — Reliability model
 
 > **Design:** `RELIABILITY_MODEL_DESIGN.md` (2026-09-10) — MLP baseline
-> architecture, input/output contract, loss, and inference→`R_eff` path, plus
-> three open decisions. Read it before writing training code.
+> architecture, input/output contract, loss, and inference→`R_eff` path.
+> All three decisions are now resolved (§7), and the baseline is implemented in
+> `aiasf_model/` (see its README). Read the design doc before changing training
+> code.
 
 - [ ] **Baseline:** sliding-window features → **small MLP** (resolved
       2026-09-08, §7A.3 — shares the feature pipeline with the temporal model;
       not XGBoost). Must establish this number before anything fancier.
+      *Model and trainer built 2026-09-11* (`aiasf_model/`,
+      `MVP_EXECUTION_PLAN.md` T8) and the pipeline runs end to end, but **the
+      number is not established yet** — that is T9 and needs T6's run matrix.
+      Deliberately left unchecked until it is.
 - [ ] **Main:** **small 1-layer GRU** over the window (resolved 2026-09-08,
       §7A.3 — committed architecture for the 1–3 month MVP; LSTM/TCN/1D-CNN
       comparison deferred to stretch/future work).

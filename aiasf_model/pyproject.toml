@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aiasf-model"
+version = "0.0.1"
+description = "Reliability MLP baseline for the adaptive-R sensor fusion model"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "akr", email = "akr.workspace@gmail.com" }]
+
+# Deliberately NOT an ament package, and deliberately not installed into the
+# ROS python. `torch` requires numpy>=1.22; the workspace runs on 1.21.5, and
+# upgrading it out from under the ament packages is the hazard
+# `aiasf_dataset/README.md` §2 documents for pandas.
+# numpy is pinned BELOW 2 as well as above 1.22. torch is happy either side,
+# but the pandas 1.5 wheels are compiled against the numpy 1.x C ABI and abort
+# with "numpy.dtype size changed ... Expected 96 from C header, got 88" the
+# moment torch's resolver pulls numpy 2.x in. 1.26.4 satisfies both.
+dependencies = [
+    "torch>=2.0",
+    "numpy>=1.22,<2",
+    "pandas>=1.5,<2",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+aiasf-train = "aiasf_model.train:main"
+aiasf-evaluate = "aiasf_model.evaluate:main"
+
+[tool.setuptools.packages.find]
+include = ["aiasf_model*"]
+
+# Run pytest from THIS directory, not the workspace root. At the root the
+# `aiasf_model/` project directory shadows the installed `aiasf_model` package
+# as a namespace package, and every import fails with a confusing
+# "unknown location".
+[tool.pytest.ini_options]
+testpaths = ["test"]
+pythonpath = ["test"]

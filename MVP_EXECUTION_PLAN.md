@@ -75,8 +75,8 @@ sim time to execute once built.
  T7 assembler DONE ───────────────────────────────────────►┤                       ├─► T9 TRAIN
       (needs only the frozen CSV schema)                   │                        │
                                                            │                        │
- T8 MLP + trainer ─────────────────────────────────────────┘────────────────────────┘
-      (needs only the resolved column list — a length, not data)
+ T8 MLP + trainer DONE ────────────────────────────────────┘────────────────────────┘
+      (needed only the resolved column list — a length, not data)
 ```
 
 T5 is the convergence checkpoint: the first point where runner, exporter,
@@ -89,22 +89,25 @@ assembler and model code all touch the same bytes.
 | ~~**T1** injector seeding~~ DONE | ~~T3 runner~~ DONE | **T9** train MLP *(needs T6+T7+T8)* |
 | ~~**T2** scenario driver node~~ DONE | ~~T4 matrix spec~~ DONE | T10 offline eval *(needs T9)* |
 | ~~**T7** dataset assembler~~ DONE | **T5 pilot** — green on `straight`, gate 5 now green | |
-| **T8** MLP + trainer | **T6 full matrix** *(blocked on the §5.3 decision)* | |
+| ~~**T8** MLP + trainer~~ DONE | **T6 full matrix** *(blocked on the §5.3 decision)* | |
 | ~~**§5** `R_base` constant~~ RESOLVED (§5.2) | **§5.3** motion/fault pairing — a decision, not a task | |
 
 Three lanes run concurrently. One person can interleave them because T6 is
 mostly unattended sim time.
 
-**Status 2026-09-11 (third pass):** T7 is built and run against the 16 bags on
-disk, so gate 5 is green and T8 is now the only unblocked task left. The
+**Status 2026-09-11 (fourth pass):** T7 and T8 are both built and run against
+the 16 bags on disk, so gate 5 is green and the whole
+`run_matrix -> export -> assemble -> train` chain now executes end to end. The
 collection lane (T1–T4) is built and exercised, and
 the label normalization that blocked T5 is fixed (§5.2: motion-conditioned
 `R_base`, clean-run motion gap 1160× → 1.1×). T5 now passes every gate on
 `straight` with clean four-order magnitude separation, and fails on `figure8`
 for a physical reason — skid-steer slip (§5.3). What stands between here and T6
 is one design decision about which motion to pair with which fault family, not
-more code. T8 remains genuinely unblocked, and now has a
-`dataset_manifest.json` to take its input width from.
+more code. T8 is now done — it took its input width from T7's
+`dataset_manifest.json` and landed at 41,986 parameters against §4's predicted
+~42.0 k. **T6 is now the critical path**, and the §5.3 motion/fault pairing
+decision is the only thing in front of it.
 
 ### 2.2 The one real coupling
 
@@ -584,7 +587,7 @@ NaN feature cells filled — so §2.1's `run001` observation holds matrix-wide.
 The zero-fill/presence-bit path is therefore covered only by tests until the
 matrix's dropout families are collected in T6.
 
-### T8 — MLP + trainer *(ready now, ~2 days)*
+### T8 — MLP + trainer — **DONE 2026-09-11**
 
 New **plain-Python** package `aiasf_model/` with `pyproject.toml`, run from its
 own venv — deliberately *not* an ament package. `torch` and `sklearn` are not
@@ -617,6 +620,74 @@ pandas. The trainer needs no `rclpy`, so isolation costs nothing.
 This is genuinely unblocked: `in_dim` is a length, not data. Develop against a
 synthetic fixture (random tensors + a fabricated column list) with three tests —
 output shape per head, masked loss ignores a NaN head, overfit-10-batches.
+
+**As built.** `aiasf_model/` exactly as scoped — `config.py`, `model.py`,
+`loss.py`, `data.py`, `train.py`, `evaluate.py`, `inference.py` — with 40 tests.
+Model comes out at **41,986 parameters** for the 2-head local config, against
+§4's predicted ≈42.0 k. Trained on the 16 runs on disk:
+
+    env -u PYTHONPATH .venv/bin/python -m aiasf_model.train \
+        --dataset ~/datasets/assembled/ekf_local__int --out ~/models/ekf_local__int__mlp
+    41,986 parameters (128x2, dropout 0.1)
+    early stop at epoch 57 — best val loss 0.13351 @37 (8.0 s)
+
+Beyond the plan as written:
+
+- **`evaluate.py` was pulled forward from T9.** It shares `data.py` and is
+  small, so T9 becomes a matter of running it across the four variants rather
+  than writing it first.
+- **A `DatasetContract` leakage guard.** §2.3's forbidden columns are not
+  merely "not selected" — the contract *asserts* that no `excluded_raw_cov_*`,
+  `diag_*`, `fault_*`, `label_*`, `stamp` or `sensor_id` ever appears in
+  `feature_columns`, and refuses the dataset if one does. The split CSVs carry
+  **287 columns for 64 features**, so the cheat is genuinely present in the
+  file and one positional slice away.
+- **The NaN-label trap needed handling in two places.** A NaN label paired with
+  `mask = 0` still poisons autograd — `0 * NaN` is NaN, not 0 — so masking
+  alone does not neutralize it. `data.py` substitutes zeros before the tensor
+  exists and `loss.py` re-substitutes defensively; both are pinned by tests.
+  `data.py` also *re-derives* the mask from label finiteness rather than
+  trusting the assembler's column, so a stale mask cannot train the model on
+  garbage.
+- **`check_environment()` at every entry point.** Sourcing the ROS workspace
+  exports `PYTHONPATH`, which a venv does **not** override: `/opt/ros/humble/...`
+  lands *ahead* of the venv's own `site-packages` and shadows the numpy torch
+  was built against. This is the exact failure the separate venv exists to
+  prevent, and it re-enters through the back door for anyone who sources the
+  workspace first. It now fails loudly with the `env -u PYTHONPATH` fix instead
+  of dying inside torch.
+
+Two environment findings worth recording:
+
+- **`python3-venv` (ensurepip) is not installed** and installing it needs root.
+  Worked around with `python3 -m venv --without-pip` plus `get-pip.py`, so no
+  `sudo` was needed.
+- **numpy has to be pinned `<2` as well as `>=1.22`.** torch is happy either
+  side, but the pandas 1.5 wheels are built against the numpy 1.x C ABI and
+  abort with `numpy.dtype size changed ... Expected 96 from C header, got 88`
+  as soon as torch's resolver pulls numpy 2.x in. 1.26.4 satisfies both.
+
+**Isolation verified, which was the point of the separate venv:** after the
+install the system Python still reports numpy 1.21.5, `import torch` there
+still fails, and `colcon test` still runs 90 tests green across `aiasf_dataset`
+and `aiasf_scenarios`.
+
+**Smoke metrics — plumbing evidence, not T9's answer.** Against a
+predict-the-train-median baseline (MAE, log space):
+
+| Split | wheel | baseline | imu | baseline |
+|---|---|---|---|---|
+| val | 0.271 | 0.352 | 0.352 | 1.281 |
+| test | 0.517 | 2.222 | 0.805 | 1.440 |
+
+It beats the baseline on every split including the held-out L3 magnitudes, and
+the inference path yields 19 % of `w` at the floor against §3.2's 77.6 % for
+regressing `w` directly — which is the Decision-1/§3.2 argument behaving as
+designed. **None of this is a T9 result.** 16 runs is far short of the ~54 the
+matrix plans, `R_base` was only just re-calibrated, and only `ekf_local`/`int`
+assembles coherently. The label coverage is 1.000 for both sensors across all
+three splits, so the masked path and the zero-fill/presence-bit path remain
+covered by tests only, exactly as T7 recorded.
 
 ### T9 — Train the baseline *(needs T6 + T7 + T8)*
 
@@ -829,14 +900,29 @@ time from raw sensor data, so no re-collection is implied by any choice here.
 | T5 | The five pilot gates in §4 — magnitude monotonicity being the decisive one. Automated as `ros2 run aiasf_scenarios check_pilot` (gates 1–4). **2026-09-11: all gates pass on `wheel_bias × straight`; 2 and 3 fail on `figure8` (§5.3).** |
 | §5.2 | `calibrate_r_base` reports the clean-run median label per component; 1.0 means calibrated. Cross-check by motion — the `straight`/`figure8` gap is the number that matters (1160× → 1.1×). 25 `aiasf_dataset` tests, including calibration across the full 14-order dynamic range. |
 | T7 | `colcon test --packages-select aiasf_dataset` — pivot, presence-bit, leakage and standardization tests, alongside the existing label/`R_base` tests: **60 pass 2026-09-11**. On real data: `assemble_dataset --ekf ekf_local --variant int` over the 16 recorded runs gives `input_dim` 64 (95 for `ekf_global`), disjoint split `run_id`s, and no held-out cell in `train.csv`. |
-| T8 | `pytest` in the `aiasf_model` venv — shape, masked loss, overfit-10-batches. |
+| T8 | `pytest` in the `aiasf_model` venv — shape, masked loss, overfit-10-batches, plus the §2.3 leakage guard and the PYTHONPATH shadowing guard: **40 pass 2026-09-11**. Isolation re-checked: system numpy still 1.21.5, `colcon test` still 90 green. |
 | T9 | Beats a predict-the-train-median baseline on held-out runs; the with/without-filter-internals pair is comparable (`PROJECT_PLAN.md` §7 Q4). |
-| End to end | `run_matrix` → `export_bag_to_csv` → `assemble_dataset` → `train.py` with no manual step between them. **First three links verified 2026-09-11**; `train.py` is T8. |
+| End to end | `run_matrix` → `export_bag_to_csv` → `assemble_dataset` → `train.py` with no manual step between them. **All four links verified 2026-09-11** — `train.py` runs against `assemble_dataset`'s output with no manual step, writing a checkpoint that carries its own `standardization.json` and column lists. |
 
 ---
 
 ## Changelog
 
+- **2026-09-11 (fourth pass)** — T8 built: `aiasf_model/`, a plain-Python
+  package in its own venv (torch CPU wheel), with `config/model/loss/data/
+  train/evaluate/inference` modules and 40 tests. 41,986 parameters against
+  §4's predicted ~42.0 k. The end-to-end chain now runs with no manual step.
+  Three things the plan did not anticipate: a NaN label with `mask = 0` still
+  poisons autograd (`0 * NaN` is NaN), so zeros are substituted before the
+  tensor exists; the split CSVs carry 287 columns for 64 features, so the
+  contract now *asserts* that no §2.3-forbidden column is in the feature list
+  rather than merely not selecting it; and a sourced ROS workspace exports
+  `PYTHONPATH`, which venv does not override, re-introducing the exact numpy
+  shadowing the venv exists to prevent — now caught at every entry point.
+  Isolation verified: system numpy still 1.21.5, `colcon test` still 90 green.
+  Smoke metrics beat the median baseline on all splits but are **not** a T9
+  result — 16 runs, one coherent variant, label coverage 1.000 so the masked
+  path is still test-only. **T6 is now the critical path.**
 - **2026-09-11 (third pass)** — Also fixed a silent verification hole: neither
   package declared `tests_require=['pytest']`, so `colcon test` ran unittest
   discovery, found nothing, and reported OK. Every `colcon test` row in §6 was
