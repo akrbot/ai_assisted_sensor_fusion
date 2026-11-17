@@ -1,0 +1,60 @@
+# Localisation-comparison evaluation set — EVAL-ONLY, never enters training.
+#
+# Built for the robot_localization vs AI-assisted EKF comparison (report Ch. 8).
+# seed_base 9000 is disjoint from the training matrix (1000) and the compound
+# held-out set (7000). Magnitudes for the two TRAINED families (wheel_bias,
+# imu_gyro_bias) are deliberately absent from matrix_mvp.yaml; the remaining
+# families were never trained on at all (pilot dataset = clean + wheel bias +
+# IMU gyro-z bias only).
+#
+#   ros2 run aiasf_scenarios run_matrix --matrix <this file> \
+#       --bag-root ~/bags_eval --dataset-root ~/datasets_eval
+
+defaults:
+  duration_sec: 150.0
+  onset_sec: 40.0
+  world_file: empty.world
+  motions: [straight, figure8]
+  seed_base: 9000
+
+families:
+  - name: clean
+    kind: clean
+    repeats: 1
+
+  # ── trained families, unseen magnitude + unseen seeds ──────────────────────
+  - name: wheel_bias
+    node: encoders
+    params: [rear_left.bias]
+    magnitudes: [0.25]
+
+  - name: imu_gyro_bias
+    node: imu
+    params: [gyro_z.bias]
+    magnitudes: [0.03]
+
+  # ── untrained families ─────────────────────────────────────────────────────
+  - name: wheel_scale
+    node: encoders
+    params: [rear_left.scale]
+    magnitudes: [1.2]
+
+  - name: wheel_noise
+    node: encoders
+    params: [rear_left.noise_sigma]
+    magnitudes: [0.5]
+
+  - name: wheel_failure
+    node: encoders
+    params: [rear_left.failure_mode]
+    magnitudes: [stuck]
+
+  - name: imu_gyro_drift
+    node: imu
+    params: [gyro_z.drift_rate]
+    magnitudes: [0.01]
+
+  - name: imu_gyro_noise
+    node: imu
+    params: [gyro_x.noise_sigma, gyro_y.noise_sigma, gyro_z.noise_sigma]
+    magnitudes: [0.09]
