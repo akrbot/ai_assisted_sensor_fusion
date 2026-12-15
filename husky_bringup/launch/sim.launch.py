@@ -45,8 +45,8 @@ def generate_launch_description():
     # Make Gazebo find husky meshes, plus the standalone aws_warehouse model
     # set (bucket, shelves, pallet jack, etc.) and the other standalone models
     # (cpr_agriculture, ambulance, etc.) used by the custom worlds.
-    aws_warehouse_model_path = '/home/mglocadmin/gazebo_models/aws_warehouse'
-    gazebo_models_root_path  = '/home/mglocadmin/gazebo_models'
+    aws_warehouse_model_path = os.path.expanduser('~/gazebo_models/aws_warehouse')
+    gazebo_models_root_path  = os.path.expanduser('~/gazebo_models')
     gazebo_model_path = os.path.join(get_package_prefix(desc_pkg), 'share') \
         + os.pathsep + aws_warehouse_model_path \
         + os.pathsep + gazebo_models_root_path
@@ -56,9 +56,11 @@ def generate_launch_description():
         os.environ['GAZEBO_MODEL_PATH'] = gazebo_model_path
 
     ekf_clean_config         = os.path.join(bringup_share, 'config', 'ekf.yaml')
-    ekf_noisy_config         = os.path.join(bringup_share, 'config', 'ekf_noisy.yaml')
+    # Overridable so a demo can run the noisy EKFs with a different config
+    # (demo/demo_live.sh: IMU yaw rate only, same as the report's evaluation).
+    ekf_noisy_config         = LaunchConfiguration('ekf_noisy_config')
     ekf_global_config        = os.path.join(bringup_share, 'config', 'ekf_global.yaml')
-    ekf_global_noisy_config  = os.path.join(bringup_share, 'config', 'ekf_global_noisy.yaml')
+    ekf_global_noisy_config  = LaunchConfiguration('ekf_global_noisy_config')
     encoder_fault_config = os.path.join(sensor_sim_share, 'config', 'encoder_faults.yaml')
     imu_fault_config     = os.path.join(sensor_sim_share, 'config', 'imu_faults.yaml')
     gps_fault_config     = os.path.join(sensor_sim_share, 'config', 'gps_faults.yaml')
@@ -225,6 +227,14 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'gui', default_value='true',
             description='Run gzclient. Set false for headless batch runs.'),
+        DeclareLaunchArgument(
+            'ekf_noisy_config',
+            default_value=os.path.join(bringup_share, 'config', 'ekf_noisy.yaml'),
+            description='Params file for the noisy local robot_localization EKF.'),
+        DeclareLaunchArgument(
+            'ekf_global_noisy_config',
+            default_value=os.path.join(bringup_share, 'config', 'ekf_global_noisy.yaml'),
+            description='Params file for the noisy global robot_localization EKF.'),
         DeclareLaunchArgument(
             'seed', default_value='-1',
             description='RNG seed for the fault injectors (-1 = unseeded). '

@@ -20,7 +20,7 @@ realtime_error_plotter_node:
     #   ekf_gclean   ekf_gnoisy        (EKF global clean/noisy)
     #   ekf_lcustom  ekf_gcustom       (custom local/global)
     # sources: ['all']
-    sources: ['ekf_gnoisy', 'ekf_lnoisy', 'ekf_lcustom', 'ekf_gcustom']
+    sources: ['ekf_lnoisy']
 
     # Refresh rate (Hz).
     rate: 30.0

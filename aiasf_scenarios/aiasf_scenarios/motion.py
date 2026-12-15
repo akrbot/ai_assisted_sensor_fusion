@@ -71,9 +71,26 @@ def figure8(t: float) -> tuple:
     return FIGURE8_SPEED, omega
 
 
+CIRCLE_SPEED = 0.5      # m/s
+CIRCLE_YAW_RATE = 0.25  # rad/s -> radius 2 m, one lap every ~25 s
+
+
+def circle(t: float) -> tuple:
+    """Constant speed and constant yaw rate: a 2 m radius circle to the left.
+
+    Demo pattern (demo/demo_live.sh), not part of the training matrix. Starting
+    at the origin facing +x, the circle is centred at (0, 2), which keeps the
+    robot well clear of the warehouse shelves.
+    """
+    if t < IDLE_SEC:
+        return 0.0, 0.0
+    return CIRCLE_SPEED, CIRCLE_YAW_RATE
+
+
 PATTERNS = {
     'straight': straight,
     'figure8': figure8,
+    'circle': circle,
 }
 
 

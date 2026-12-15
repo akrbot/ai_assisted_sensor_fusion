@@ -21,7 +21,7 @@ realtime_error_time_plotter_node:
     #   ekf_gclean   ekf_gnoisy        (EKF global clean/noisy)
     #   ekf_lcustom  ekf_gcustom       (custom local/global)
     # sources: ['all']
-    sources: ['ekf_gnoisy', 'ekf_lnoisy']
+    sources: ['ekf_lnoisy']
 
     # Error samples per second (on the node clock — sim time under Gazebo).
     sample_rate: 20.0
@@ -42,9 +42,9 @@ realtime_error_time_plotter_node:
     # Leave commented to use the default name shown on the right. An empty
     # string ('') also means default. CSV column names always use the keys.
     # ekf_lclean_label:  'EKF local clean'
-    ekf_lnoisy_label:  'old model EKF o/p'
+    ekf_lnoisy_label:  'ROS EKF local (wheel + IMU)'
     # ekf_gclean_label:  'EKF global clean'
-    ekf_gnoisy_label:  'new model EKF o/p'
+    ekf_gnoisy_label:  'ROS EKF global (wheel + IMU + GPS)'
     # ekf_lcustom_label: 'EKF local (custom)'
     # ekf_gcustom_label: 'EKF global (custom)'
 

@@ -23,7 +23,7 @@ from husky_sensor_sim.fault_web import SCHEMA, _iter_params
 NODE_KEYS = tuple(SCHEMA)                       # 'encoders', 'imu', 'gps'
 ROS_NODE_OF = {k: v['ros_node'] for k, v in SCHEMA.items()}
 
-MOTION_PATTERNS = ('straight', 'figure8')
+MOTION_PATTERNS = ('straight', 'figure8', 'circle')
 
 
 def _param_index():

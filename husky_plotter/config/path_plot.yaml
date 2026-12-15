@@ -31,7 +31,7 @@ realtime_path_plotter_node:
     #   ekf_lcustom  ekf_gcustom      (custom local/global)
     # sources: ['all']
     # sources: ['ekf_gnoisy', 'ekf_lnoisy', 'ekf_lcustom', 'ekf_gcustom']
-    sources: ['ekf_gnoisy', 'ekf_lnoisy']
+    sources: ['ekf_lnoisy']
     # sources: ['none']
 
     # Plot side length in metres (centred on origin) and refresh rate (Hz).
@@ -61,9 +61,9 @@ realtime_path_plotter_node:
     # gps_clean_label:   'GPS odom (clean)'
     # gps_noisy_label:   'GPS odom (noisy)'
     # ekf_lclean_label:  'EKF local clean'
-    ekf_lnoisy_label:  'old model EKF o/p'
+    ekf_lnoisy_label:  'ROS EKF local (wheel + IMU)'
     # ekf_gclean_label:  'EKF global clean'
-    ekf_gnoisy_label:  'new model EKF o/p'
+    ekf_gnoisy_label:  'ROS EKF global (wheel + IMU + GPS)'
     # ekf_lcustom_label: 'EKF local (custom)'
     # ekf_gcustom_label: 'EKF global (custom)'
     #
